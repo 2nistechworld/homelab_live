@@ -11,6 +11,10 @@ A live 3D map of a home network in the browser. Your devices sit on an isometric
 
 Every integration is optional. Fill in the ones you have and the others are skipped.
 
+![The 3D live view: Internet, Freebox, switch, NAS and Proxmox with traffic particles on the cables, a Jellyfin stream to a tablet, and status cards on the left](docs/screenshot.png)
+
+*Demo data: names, addresses and titles are anonymised.*
+
 ## How it works
 
 ```
@@ -124,3 +128,10 @@ scrape_configs:
 
 - **No login.** Anyone who can reach port 9877 can see what is playing, the device list and the layout, and can edit the layout. Keep the port on your LAN, or put it behind a reverse proxy with authentication.
 - **Protect the env file.** Keep `/etc/homelab-live.env` at mode 600: it holds every API key.
+
+## License
+
+[MIT](LICENSE): free to use, modify and redistribute, including commercially, as long as the copyright notice is kept.
+
+`viz/vendor/` contains [three.js](https://github.com/mrdoob/three.js) r160 (`three.module.min.js`, `OrbitControls.js`,
+`CSS2DRenderer.js`), Copyright 2010-2023 three.js authors, also under the MIT License.
