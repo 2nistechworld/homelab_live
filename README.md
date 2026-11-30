@@ -13,7 +13,11 @@ Every integration is optional. Fill in the ones you have and the others are skip
 
 ![The 3D live view: Internet, Freebox, switch, NAS and Proxmox with traffic particles on the cables, a Jellyfin stream to a tablet, and status cards on the left](docs/screenshot.png)
 
-*Demo data: names, addresses and titles are anonymised.*
+![Animated: traffic particles flowing along the cables between the Internet, Freebox, switch, NAS and Proxmox, and to a tablet playing a Jellyfin stream](docs/network.gif)
+
+![Docker containers of the NAS shown as whales around it, each linked to the NAS by a dashed line, the busiest ones named](docs/screenshot-docker.png)
+
+*Demo data: names, addresses and titles are anonymised. [Full-resolution video](docs/network.mp4).*
 
 ## How it works
 
