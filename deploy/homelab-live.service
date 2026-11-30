@@ -1,0 +1,20 @@
+[Unit]
+Description=homelab live (exporter + 3D live view)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=homelab-live
+EnvironmentFile=/etc/homelab-live.env
+ExecStart=/usr/bin/python3 -u /opt/homelab-live/exporter.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# saved layout + 24 h history go to /var/lib/homelab-live
+StateDirectory=homelab-live
+
+[Install]
+WantedBy=multi-user.target

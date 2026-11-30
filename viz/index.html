@@ -1,0 +1,2753 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Homelab Live</title>
+<style>
+  :root {
+    --bg: #0b0e13; --panel: rgba(17, 21, 28, .82); --line: rgba(255,255,255,.08);
+    --text: #e9edf2; --muted: #8a94a3; --lan: #f08a4b; --wan: #3d95f0; --ok: #2bc26b; --bad: #e5484d;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden;
+    font: 13px/1.35 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  #scene { position: fixed; inset: 0; }
+  #labels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+  .hud { position: fixed; background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    backdrop-filter: blur(8px); padding: 14px 16px; }
+  #left { position: fixed; top: 16px; left: 16px; width: 300px; max-width: calc(100vw - 32px); max-height: calc(100vh - 82px); overflow-y: auto;
+    display: flex; flex-direction: column; gap: 8px; scrollbar-width: thin; overflow-x: hidden; z-index: 5;
+    transition: transform .22s ease, opacity .2s ease; }
+  body.hud-collapsed #left { transform: translateX(-330px); opacity: 0; pointer-events: none; }
+  #left > .hud { position: static; }
+  #top { min-width: 260px; position: relative; }
+  .sc { cursor: pointer; padding: 10px 14px; } .sc:hover { border-color: rgba(255,255,255,.22); }
+  .sc[hidden] { display: none; }
+  .sc h2 { margin: 0; font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 7px; }
+  .sc h2 small { margin-left: auto; color: var(--muted); font-weight: 400; font-size: 11px; }
+  .sc .hs { color: #5fd4c0; font-size: 11.5px; margin: 3px 0 8px; font-variant-numeric: tabular-nums; }
+  .sc .stats { grid-template-columns: repeat(4, 1fr); gap: 2px 10px; }
+  .sc .stats div b { font-size: 17px; } .sc .stats div span { font-size: 10px; }
+  .sc .stats b.warn { color: #e8b23a; } .sc .stats b.bad { color: #ff8b8e; }
+  .sc .grp { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: .6px; font-weight: 600; margin: 9px 0 4px; }
+  .vol { margin: 5px 0 6px; }
+  .vol .vt b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .vol .vt { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; } .vol .vt b { font-weight: 600; } .vol .vt span { color: var(--muted); white-space: nowrap; }
+  .vbar { position: relative; height: 8px; border-radius: 4px; background: rgba(255,255,255,.07); margin-top: 3px; }
+  .vbar i { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: #00c9a0; } .vbar i.warn { background: #e8b23a; } .vbar i.bad { background: #ef5b5b; }
+  .vbar em { position: absolute; right: 0; top: -15px; font-size: 10px; font-style: normal; color: var(--muted); display: none; }
+  .stor { margin-bottom: 10px; } .stor .grp { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: .6px; font-weight: 600; margin-bottom: 4px; }
+  .stor .vol .vt span { font-variant-numeric: tabular-nums; }
+  .dk { color: var(--muted); font-size: 11px; margin-top: 4px; }
+  .vol-label { text-align: center; line-height: 1.2; font-size: 9.5px; font-weight: 600; color: var(--text); text-shadow: 0 1px 3px #000; pointer-events: none; }
+  .vol-cap { font-size: 9.5px; color: var(--muted); text-shadow: 0 1px 3px #000; pointer-events: none; white-space: nowrap; }
+  .node-label span.live.tr, .tr { color: #c99af5 !important; }
+  .dlrow { display: flex; gap: 8px; align-items: flex-start; pointer-events: none; }
+  .dlc { width: 220px; display: flex; gap: 9px; background: var(--panel); border: 1px solid rgba(180,108,240,.45); border-left: 3px solid #b46cf0;
+    border-radius: 9px; padding: 7px 9px; box-shadow: 0 6px 20px rgba(0,0,0,.4); font-size: 11px; color: var(--muted); }
+  .dlc img, .dli img { width: 46px; height: 69px; object-fit: cover; border-radius: 4px; background: #222a36; flex: none; }
+  .dlc .t { color: var(--text); font-weight: 600; font-size: 12px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .dlc .e { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
+  .dlc .bar, .dli .bar { height: 4px; border-radius: 2px; background: rgba(255,255,255,.08); margin: 5px 0 3px; }
+  .dlc .bar i, .dli .bar i { display: block; height: 100%; border-radius: 2px; background: #b46cf0; }
+  .dlc.stalled { border-left-color: #e8b23a; } .dlc.stalled .bar i, .dli.stalled .bar i { background: #e8b23a; }
+  .dli { display: flex; gap: 10px; margin: 6px 0; font-size: 11px; color: var(--muted); } .dli img { width: 38px; height: 57px; }
+  .dli .t { color: var(--text); font-weight: 600; font-size: 12px; } .dli > div { flex: 1; min-width: 0; }
+  .posters { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 4px; }
+  .posters img { width: 34px; height: 51px; object-fit: cover; border-radius: 3px; background: #222a36; }
+  #net { margin-top: 10px; display: grid; gap: 6px; }
+  #net .nl { display: grid; grid-template-columns: 70px minmax(24px, 1fr) auto; gap: 8px; align-items: center; font-size: 11.5px; color: var(--muted); }
+  #net .nl b { color: var(--text); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .5px; }
+  .one-l { margin: 0 !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #net .nl .one { grid-column: 2 / 4; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #net .nl span { font-variant-numeric: tabular-nums; white-space: nowrap; color: #5fd4c0; }
+  .mbar { position: relative; height: 6px; border-radius: 3px; background: rgba(255,255,255,.07); overflow: hidden; }
+  .mbar i { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 3px; background: #3d95f0; min-width: 2px; }
+  .mbar i.up { background: #00c9a0; top: auto; height: 50%; } .mbar i.dn { height: 50%; }
+  .sc .ok-all { color: var(--muted); font-size: 11px; margin-top: 2px; } .sc .ok-all b { color: var(--ok); font-weight: 600; }
+  .sc .more-txt { color: var(--muted); font-size: 10.5px; margin-top: 3px; white-space: normal; }
+  .vol.c { margin: 3px 0 4px; } .vol.c .vbar { height: 5px; margin-top: 2px; }
+  .spk { margin: 4px 0 2px; position: relative; }
+  .spk svg { display: block; width: 100%; overflow: visible; cursor: crosshair; }
+  .spk .cap { display: flex; justify-content: space-between; font-size: 9.5px; color: var(--muted); margin-top: 1px; font-variant-numeric: tabular-nums; }
+  .spk .cap i { font-style: normal; } .spk .cap .k { display: inline-block; width: 8px; height: 2px; vertical-align: middle; margin: 0 3px 0 6px; border-radius: 1px; }
+  .chart { margin: 4px 0 10px; } .chart .ttl { display: flex; justify-content: space-between; font-size: 11px; color: var(--text); font-weight: 600; }
+  .chart .ttl span { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+  #sparktip { position: fixed; z-index: 50; pointer-events: none; background: #0b0e13; border: 1px solid var(--line); border-radius: 6px; padding: 4px 7px;
+    font-size: 11px; color: var(--text); white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,.5); font-variant-numeric: tabular-nums; }
+  #sparktip[hidden] { display: none; } #sparktip b { color: var(--muted); font-weight: 500; margin-right: 6px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 3px; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; line-height: 1.35; border: 1px solid var(--line); border-radius: 5px; padding: 0 5px;
+    max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip .dot { width: 6px; height: 6px; box-shadow: none; flex: none; }
+  .chip.off { color: var(--muted); } .chip.bad { border-color: rgba(229,72,77,.5); }
+  #top h1 { margin: 0 0 2px; font-size: 15px; font-weight: 600; letter-spacing: .2px; display: flex; align-items: center; gap: 8px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); } .dot.bad { background: var(--bad); }
+  #srv { color: var(--muted); font-size: 12px; margin: 4px 0 10px; display: grid; gap: 3px; }
+  #srv div { display: flex; align-items: center; gap: 7px; }
+  .app { font-size: 10.5px; font-weight: 600; letter-spacing: .4px; border-radius: 5px; padding: 0 5px; white-space: nowrap; }
+  .app.jellyfin { color: #c79bf2; border: 1px solid rgba(199,155,242,.4); }
+  .app.plex { color: #f2c14b; border: 1px solid rgba(242,193,75,.4); }
+  .stats { display: grid; grid-template-columns: repeat(4, auto); gap: 4px 18px; }
+  #top .stats { grid-template-columns: repeat(5, auto); gap: 4px 12px; justify-content: space-between; }
+  #top .stats span { white-space: nowrap; }
+  .stats div b { display: block; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .stats div span { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; }
+  #foot { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; } #foot .legend { margin: 0; } #foot .sep { width: 1px; height: 14px; background: var(--line); }
+  .legend { display: flex; flex-wrap: wrap; gap: 5px 12px; font-size: 11.5px !important; margin-top: 10px; color: var(--muted); font-size: 12px; }
+  .legend i { display: inline-block; width: 18px; height: 4px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+  #foot { right: 16px; bottom: 16px; padding: 8px 12px; color: var(--muted); font-size: 11px; }
+  #foot a { color: var(--text); }
+  .node-label { text-align: center; transform: translateY(-6px); white-space: nowrap; }
+  .node-label b { display: block; font-size: 12.5px; font-weight: 600; text-shadow: 0 1px 4px #000; }
+  .node-label span { color: var(--muted); font-size: 11px; text-shadow: 0 1px 4px #000; }
+  .node-label .live { display: block; color: #5fd4c0; font-size: 10.5px; text-shadow: 0 1px 3px #000; font-variant-numeric: tabular-nums; }
+  .node-label .live.off { color: var(--muted); }
+  .wifi-label { font-size: 10.5px; text-align: center; pointer-events: none; color: var(--muted); text-shadow: 0 1px 3px #000, 0 0 6px #000; white-space: nowrap; }
+  .wifi-label:not(.active):not(.hover) b { opacity: 0; } .wifi-label b { transition: opacity .15s; }
+  .wifi-label b { display: block; color: var(--text); font-weight: 500; max-width: 120px; overflow: hidden; text-overflow: ellipsis; margin: 0 auto; }
+  .wifi-label .wd { display: none; } .wifi-label.hover .wd { display: block; } .wifi-label.hover b { max-width: none; font-weight: 600; }
+  .wifi-label.streaming { display: none; }
+  .wifi-label.vpn b { opacity: 1 !important; color: #ffd166; } .wifi-label.vpn b::before { content: 'VPN'; font-size: 8.5px; font-weight: 700; color: #11151c; background: #ffd166; border-radius: 3px; padding: 0 3px; margin-right: 4px; vertical-align: 1px; }
+  .port-label { font-size: 10px; color: #5fd4c0; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; pointer-events: none; white-space: nowrap; }
+  .node-label.guest { opacity: 0; transition: opacity .15s; } .node-label.guest.hover { opacity: 1; }
+  .node-label.guest b { font-size: 11px; font-weight: 600; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; text-shadow: none; } .node-label.guest b.off { color: var(--muted); }
+  #popup { top: 16px; right: 16px; max-width: min(560px, calc(100vw - 348px)); max-height: calc(100vh - 82px); overflow: auto; padding: 12px 14px; z-index: 7; }
+  body.hud-collapsed #popup { max-width: min(600px, calc(100vw - 32px)); }
+  #popup[hidden] { display: none; }
+  #popup h3 { margin: 0 64px 2px 0; font-size: 14px; font-weight: 600; }
+  #popup .sub { color: var(--muted); font-size: 11.5px; margin-bottom: 8px; }
+  #popup-focus { position: absolute; top: 10px; right: 34px; background: none; border: 1px solid var(--line); border-radius: 6px; color: var(--muted);
+    font: inherit; font-size: 11px; cursor: pointer; padding: 2px 7px; }
+  #popup-focus:hover { color: var(--text); border-color: rgba(255,255,255,.25); }
+  #popup-x { position: absolute; top: 8px; right: 8px; background: none; border: 0; color: var(--muted); font-size: 18px; cursor: pointer; line-height: 1; padding: 4px 6px; }
+  #popup-x:hover { color: var(--text); }
+  #popup .gl { border: 0; background: none; padding: 0; }
+  .node-label .tip { display: block; color: var(--muted); font-size: 10px; margin-top: 1px; }
+  .node-label .more { display: none !important; } .node-label.hover .more, .node-label.open .more { display: block !important; }
+  .node-label.hover, .node-label.open { z-index: 5; }
+  body.over-host #scene { cursor: pointer; }
+  .gl { font-size: 11px; display: grid; grid-template-columns: 9px auto auto auto auto; column-gap: 8px; row-gap: 3px; align-items: baseline; text-align: left; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 8px; }
+  .gl div { display: contents; font-size: 11px; white-space: nowrap; }
+  .gl b { display: inline; font-size: 11.5px; text-shadow: none; }
+  .gl em { color: var(--muted); font-style: normal; font-size: 10.5px; text-shadow: none; }
+  .gl span { color: #5fd4c0; font-size: 10.5px; text-shadow: none; font-variant-numeric: tabular-nums; }
+  .gl span.off { color: var(--muted); }
+  .gl .hd > * { color: var(--muted) !important; font-size: 10px; text-transform: uppercase; letter-spacing: .5px; font-weight: 600; padding-bottom: 2px; }
+  .gl .dot.bad { background: var(--bad); }
+  .dot.warn { background: #e8b23a; }
+  .gl .offrow span { grid-column: 2 / -1; white-space: normal; max-width: 420px; padding-top: 3px; }
+  .gl b.nm { max-width: 190px; overflow: hidden; text-overflow: ellipsis; display: inline-block; vertical-align: bottom; }
+  .gl .dot { width: 7px; height: 7px; box-shadow: none; }
+  .link-label { color: var(--muted); font-size: 10px; letter-spacing: .5px; text-shadow: 0 1px 3px #000; }
+  .zone-label { color: rgba(215, 226, 244, .34); font-size: 11px; letter-spacing: 2.5px; text-transform: uppercase; font-weight: 600;
+    text-shadow: 0 1px 4px rgba(0,0,0,.85); pointer-events: none; white-space: nowrap; }
+  .wifi-summary { pointer-events: auto; cursor: pointer; background: rgba(17, 21, 28, .88); border: 1px dashed rgba(63, 207, 142, .55);
+    color: #b7ebd4; border-radius: 999px; padding: 3px 10px; font-size: 11px; font-weight: 600; white-space: nowrap;
+    box-shadow: 0 4px 14px rgba(0,0,0,.45); transition: border-color .15s, background .15s, color .15s; }
+  .wifi-summary:hover { background: rgba(25, 36, 44, .96); border-color: #3fcf8e; color: #fff; }
+  #bottombar { position: fixed; left: 16px; right: 16px; bottom: 16px; display: flex; justify-content: space-between; align-items: flex-end; gap: 10px;
+    pointer-events: none; z-index: 6; }
+  #bottombar > .hud { position: static; pointer-events: auto; }
+  #viewbar { padding: 5px 7px; display: flex; align-items: center; gap: 3px; flex-wrap: nowrap; flex: 0 1 auto; min-width: 0; max-width: 100%; }
+  #viewbar button { background: transparent; color: var(--muted); border: 1px solid transparent; border-radius: 7px; padding: 4px 7px;
+    font: inherit; font-size: 11.5px; cursor: pointer; white-space: nowrap; transition: color .15s, border-color .15s, background .15s; }
+  #viewbar button:hover { color: var(--text); background: rgba(255,255,255,.06); }
+  #viewbar button.on { color: var(--text); border-color: rgba(95,212,192,.45); background: rgba(95,212,192,.1); }
+  #viewbar .vsep { width: 1px; height: 14px; background: var(--line); margin: 0 2px; }
+  #foot { padding: 7px 11px; color: var(--muted); font-size: 11px; min-width: 0; max-width: 100%; }
+  #hud-pill { position: fixed; top: 16px; left: 16px; z-index: 6; background: var(--panel); color: var(--text); border: 1px solid var(--line);
+    border-radius: 10px; padding: 7px 11px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; backdrop-filter: blur(8px);
+    display: none; align-items: center; gap: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.35); }
+  #hud-pill:hover { border-color: rgba(255,255,255,.25); }
+  body.hud-collapsed #hud-pill { display: inline-flex; }
+  /* Label density & automatic zoom-out decluttering */
+  body.labels-compact .node-label:not(.hover):not(.open) > span:not(.live),
+  body.labels-compact .link-label, body.labels-compact .port-label, body.labels-compact .vol-cap,
+  body.labels-compact .wifi-label:not(.hover):not(.vpn) b { display: none; }
+  body.labels-hover .node-label:not(.hover):not(.open),
+  body.labels-hover .link-label, body.labels-hover .port-label, body.labels-hover .vol-cap,
+  body.labels-hover .wifi-label:not(.hover):not(.vpn) { opacity: 0; transition: opacity .15s; }
+  body.zoom-far .link-label, body.zoom-far .vol-cap,
+  body.zoom-far .node-label:not(.hover):not(.open) > span:not(.live) { display: none; }
+  body.zoom-far .port-label { font-size: 9px; padding: 0 4px; opacity: .82; }
+  .wifi-label.dk b { color: #9fd3ff; }
+  .wifi-label.dk.clash:not(.hover):not(.pin) b { opacity: 0; }
+  .wifi-label.dk.pin b { opacity: 1; } .wifi-label.dk.pin .wd { display: block; }
+  .wifi-label.dk.bad b { opacity: 1; color: #ff8b8e; }
+  .wifi-label.dk.off b { color: var(--muted); }
+  .docker-pill { pointer-events: none; background: rgba(17, 21, 28, .88); border: 1px solid rgba(36,150,237,.6); color: #9fd3ff; border-radius: 999px;
+    padding: 3px 10px; font-size: 11px; font-weight: 600; white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,.45); }
+  .docker-pill .bad { color: #ff8b8e; } .docker-pill i { font-style: normal; color: var(--muted); font-weight: 400; }
+  .sw { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+  .sw.collapsed > .card { display: none; }
+  .stag, .dtag { pointer-events: auto; cursor: pointer; font: inherit; font-size: 11px; font-weight: 700; letter-spacing: .3px; white-space: nowrap;
+    background: rgba(17, 21, 28, .92); border-radius: 999px; padding: 2px 9px 2px 7px; display: inline-flex; align-items: center; gap: 5px;
+    box-shadow: 0 4px 14px rgba(0,0,0,.45); transition: background .15s, border-color .15s, color .15s; }
+  .stag.plex { color: #f2c14b; border: 1px solid rgba(242,193,75,.6); } .stag.plex:hover, .stag.plex.open { background: rgba(242,193,75,.16); }
+  .stag.jellyfin { color: #c79bf2; border: 1px solid rgba(199,155,242,.6); } .stag.jellyfin:hover, .stag.jellyfin.open { background: rgba(199,155,242,.16); }
+  .stag .sd { width: 7px; height: 7px; border-radius: 50%; background: var(--lan); box-shadow: 0 0 6px var(--lan); }
+  .stag.wan .sd { background: var(--wan); box-shadow: 0 0 6px var(--wan); } .stag.vpn .sd { background: #ffd166; box-shadow: 0 0 6px #ffd166; }
+  .stag.paused { opacity: .7; } .stag.paused .sd { box-shadow: none; }
+  .stag i, .dtag i { font-style: normal; font-size: 9px; opacity: .75; }
+  .dtag { color: #9fd3ff; border: 1px solid rgba(36,150,237,.6); font-weight: 600; margin-top: 6px; }
+  .dtag:hover, .dtag.on { background: rgba(36,150,237,.22); color: #fff; border-color: #2496ed; }
+  .dtag b { color: #fff; } .dtag em { font-style: normal; color: #ff8b8e; }
+  .dtag svg { display: block; }
+  .card { width: 248px; background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--lan);
+    border-radius: 10px; padding: 9px 11px; transform: translateY(-14px); box-shadow: 0 6px 24px rgba(0,0,0,.45); }
+  .card.wan { border-left-color: var(--wan); } .card.vpn { border-left-color: #ffd166; } .card.vpn .bar i { background: #ffd166; }
+  .stats div b.vpn { color: #ffd166; }
+  .card .t { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card .m { color: var(--muted); font-size: 11.5px; margin: 1px 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card .r span { white-space: nowrap; }
+  .card:has(.pst) { display: flex; gap: 10px; align-items: flex-start; width: 304px; }
+  .card .pst { width: 54px; height: 81px; object-fit: cover; border-radius: 5px; background: #222a36; flex: none; box-shadow: 0 2px 8px rgba(0,0,0,.4); }
+  .card .cb { min-width: 0; flex: 1; }
+  .card.paused .pst { filter: grayscale(.7) brightness(.7); }
+  .card .dv { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+  .card .dv b { color: var(--text); font-weight: 600; }
+  .card .r { display: flex; gap: 8px; align-items: baseline; font-size: 11.5px; color: var(--muted); }
+  .card .r b { color: var(--text); font-size: 15px; font-variant-numeric: tabular-nums; }
+  .badge { white-space: nowrap; border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; font-size: 10.5px; color: var(--text); }
+  .badge.tc { border-color: #d28e05; color: #f2b84b; }
+  .bar { height: 4px; background: rgba(255,255,255,.08); border-radius: 2px; margin-top: 7px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--lan); border-radius: 2px; }
+  .card.wan .bar i { background: var(--wan); }
+  .card.paused { opacity: .6; }
+  .top-acts { position: absolute; top: 12px; right: 12px; display: flex; align-items: center; gap: 5px; }
+  .top-acts button { background: transparent; color: var(--muted); border: 1px solid var(--line);
+    border-radius: 7px; padding: 3px 8px; font: inherit; font-size: 12px; cursor: pointer; line-height: 1.35; }
+  .top-acts button:hover { color: var(--text); border-color: rgba(255,255,255,.25); }
+  #media-btn:hover, #media-btn.on { color: var(--text); border-color: #f08a4b; } #media-btn b { background: #f08a4b; color: #11151c; font-weight: 700; font-size: 10px; border-radius: 8px; padding: 0 5px; margin-left: 4px; }
+  #srv div[data-media] { cursor: pointer; } #srv div[data-media]:hover { color: var(--text); }
+  #alerts { position: fixed; top: 16px; left: 332px; max-width: min(560px, calc(100vw - 348px)); display: flex; flex-wrap: wrap; gap: 6px; z-index: 6;
+    transition: left .22s ease; }
+  body.hud-collapsed #alerts { left: 108px; max-width: min(640px, calc(100vw - 124px)); }
+  #alerts .al { display: inline-flex; align-items: center; gap: 7px; background: var(--panel); border: 1px solid var(--line); border-left: 3px solid #e8b23a;
+    border-radius: 8px; padding: 5px 10px; font: inherit; font-size: 12px; color: var(--text); cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,.35); text-align: left; }
+  #alerts .al.crit { border-left-color: #ef5b5b; background: color-mix(in srgb, var(--panel) 85%, #ef5b5b); }
+  #alerts .al .ic { font-weight: 700; font-size: 11px; color: #11151c; background: #e8b23a; border-radius: 4px; padding: 0 5px; }
+  #alerts .al.crit .ic { background: #ef5b5b; }
+  #alerts .al i { font-style: normal; color: var(--muted); font-size: 11px; }
+  #alerts .al.okall { cursor: default; border-left-color: #3fcf8e; color: var(--muted); padding: 4px 10px; font-size: 11.5px; }
+  #alerts .al.okall b { color: #3fcf8e; }
+  @media (max-width: 1200px) { #foot .hint-txt, #foot .sep { display: none; } }
+  @media (max-width: 960px) {
+    #alerts, body.hud-collapsed #alerts { left: 16px; right: 16px; top: 12px; max-width: none; }
+    #left { top: 52px; max-height: calc(100vh - 124px); }
+    #hud-pill { top: 52px; }
+    #popup { top: 52px; max-width: calc(100vw - 32px); max-height: calc(100vh - 124px); }
+    #foot .legend { display: none; }
+  }
+  .media h4 { margin: 12px 0 6px; font-size: 10.5px; letter-spacing: 1px; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  .media h4:first-child { margin-top: 2px; }
+  .mgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 10px 8px; }
+  .mgrid .mi { min-width: 0; } .mgrid .ph { width: 100%; aspect-ratio: 2 / 3; border-radius: 5px; overflow: hidden; background: #222a36; position: relative; }
+  .mgrid .ph img { width: 100%; height: 100%; object-fit: cover; display: block; position: relative; z-index: 1; }
+  .mgrid .ph .new { z-index: 2; }
+  .mgrid .ph .ini { position: absolute; inset: 0; display: grid; place-items: center; font-size: 22px; font-weight: 700; color: #4a5568; }
+  .mgrid .ph .new { position: absolute; top: 4px; left: 4px; background: #f08a4b; color: #11151c; font-size: 9px; font-weight: 700; border-radius: 3px; padding: 0 4px; }
+  .mgrid b { display: block; font-size: 11.5px; font-weight: 600; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mgrid span { display: block; font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mday { font-size: 11px; font-weight: 600; color: var(--text); margin: 10px 0 4px; } .mday:first-of-type { margin-top: 0; }
+  .mrow { display: grid; grid-template-columns: 30px 1fr auto; gap: 8px; align-items: center; padding: 3px 0; }
+  .mrow img, .mrow .ini { width: 30px; height: 45px; object-fit: cover; border-radius: 3px; background: #222a36; display: grid; place-items: center; color: #4a5568; font-weight: 700; }
+  .mrow b { font-size: 12px; font-weight: 600; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mrow span { font-size: 11px; color: var(--muted); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mrow em { font-style: normal; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .mrow .tag { font-size: 9.5px; border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; margin-left: 4px; color: var(--muted); }
+  #edit-btn:hover, #edit-btn.on { color: var(--text); border-color: #f2c14b; }
+  #editor { top: 16px; right: 16px; width: 290px; max-height: calc(100vh - 82px); overflow: auto; display: grid; gap: 10px; z-index: 8; }
+  #editor[hidden], #editor [hidden] { display: none !important; }
+  #editor h2 { margin: 0; font-size: 14px; font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
+  #editor h2 small { color: #f2c14b; font-weight: 500; font-size: 11px; }
+  #editor .sec { display: grid; gap: 7px; padding-top: 10px; border-top: 1px solid var(--line); }
+  #editor .sec > b { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; font-weight: 600; }
+  #editor label { display: grid; gap: 3px; font-size: 11.5px; color: var(--muted); }
+  #editor label.cb { display: flex; gap: 7px; align-items: center; color: var(--text); font-size: 12.5px; }
+  #editor input[type=text], #editor select { width: 100%; background: rgba(255,255,255,.05); color: var(--text); border: 1px solid var(--line);
+    border-radius: 7px; padding: 6px 8px; font: inherit; }
+  #editor input[type=text]:focus, #editor select:focus { outline: none; border-color: #f2c14b; }
+  #editor select option { background: #171c24; }
+  #editor .row { display: flex; gap: 7px; }
+  #editor .row > * { flex: 1; }
+  #editor button { background: rgba(255,255,255,.06); color: var(--text); border: 1px solid var(--line); border-radius: 7px;
+    padding: 6px 10px; font: inherit; cursor: pointer; }
+  #editor button:hover { border-color: rgba(255,255,255,.25); }
+  #editor button.primary { background: #f2c14b; color: #1a1406; border-color: #f2c14b; font-weight: 600; }
+  #editor button.primary:disabled { opacity: .4; cursor: default; }
+  #editor button.on { border-color: #f2c14b; color: #f2c14b; }
+  #editor button.danger { color: #ff8b8e; border-color: rgba(229,72,77,.4); }
+  #editor .hint { color: var(--muted); font-size: 12px; }
+  #editor .msg { font-size: 12px; min-height: 1em; }
+  #editor .msg.err { color: #ff8b8e; } #editor .msg.ok { color: var(--ok); }
+  body.editing #scene { cursor: crosshair; }
+  @media (max-width: 600px) { #editor { left: 16px; right: 16px; width: auto; top: auto; bottom: 64px; max-height: 55vh; }
+    #foot { display: none; }
+    #viewbar { flex-wrap: wrap; row-gap: 2px; } #viewbar .vsep { display: none; }
+    .stats { grid-template-columns: repeat(4, auto); gap: 2px 12px; } .stats div b { font-size: 16px; }
+    .chips, .sc .grp, .legend, .node-label span, .link-label, .zone-label { display: none; } .card, .card:has(.pst) { width: 180px; padding: 7px 9px; } .card .m, .card .pst { display: none; } }
+</style>
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
+</head>
+<body>
+<div id="scene"></div>
+<div id="labels"></div>
+<div id="alerts"></div>
+<button id="hud-pill" title="Show sidebar (H)">☰ HUD</button>
+<div id="left">
+<div class="hud" id="top">
+  <div class="top-acts">
+    <button id="hud-collapse" title="Hide sidebar (H)">‹</button>
+    <button id="media-btn" title="Recently added and coming up">Media</button>
+    <button id="edit-btn" title="Edit the network layout">Edit</button>
+  </div>
+  <h1>Homelab · live</h1>
+  <div id="srv"><div><span class="dot"></span>connecting…</div></div>
+  <div class="stats">
+    <div><b id="s-play">–</b><span>Playing</span></div>
+    <div><b id="s-lan">–</b><span>LAN</span></div>
+    <div title="Streams to devices connected through the Freebox VPN"><b id="s-vpn" class="vpn">–</b><span>VPN</span></div>
+    <div><b id="s-wan">–</b><span>Internet</span></div>
+    <div title="Total bitrate of the streams playing, in Mbps"><b id="s-mbps">–</b><span>Mbps</span></div>
+  </div>
+  <div id="net"></div>
+</div>
+<div class="hud sc" id="card-pve" hidden role="button" tabindex="0" title="Show details"></div>
+<div class="hud sc" id="card-nas" hidden role="button" tabindex="0" title="Show details"></div>
+</div>
+<div id="bottombar">
+  <div class="hud" id="viewbar" role="toolbar" aria-label="View controls">
+    <button id="vb-hud" title="Toggle sidebar (H)">HUD</button>
+    <span class="vsep"></span>
+    <button id="vb-core" title="Focus core wired network (1)">Core</button>
+    <button id="vb-fit" title="Fit whole network (2)">All</button>
+    <button id="vb-reset" title="Reset isometric camera angle (0)">Reset</button>
+    <span class="vsep"></span>
+    <button id="vb-wifi" hidden title="Toggle showing idle Wi-Fi clients">Wi-Fi</button>
+    <button id="vb-labels" title="Cycle label density (L)">Labels</button>
+    <button id="vb-zones" title="Toggle network floor zones (Z)">Zones</button>
+  </div>
+  <div class="hud" id="foot"><div class="legend" id="legend"><span><i style="background:var(--lan)"></i>LAN stream</span><span><i style="background:var(--wan)"></i>Internet stream</span><span id="lg-vpn" hidden><i style="background:#ffd166"></i>VPN</span><span id="lg-tun" hidden><i style="background:#ff6fae"></i>Remote access</span><span id="lg-tr" hidden><i style="background:#b46cf0"></i>Torrent</span><span><i style="background:#00c9a0"></i>Measured traffic</span><span><i style="background:repeating-linear-gradient(90deg,#3fcf8e 0 4px,transparent 4px 7px)"></i>Wi-Fi</span></div> <span class="sep"></span><span class="hint-txt">drag to rotate · scroll to zoom · dbl-click to focus · <a href="#" id="fit">fit view</a> · </span><span id="age">–</span></div>
+</div>
+
+<div id="sparktip" hidden></div>
+<div class="hud" id="popup" hidden role="dialog" aria-labelledby="popup-title">
+  <button id="popup-focus" hidden title="Center camera on this device">Focus</button>
+  <button id="popup-x" aria-label="Close">×</button>
+  <h3 id="popup-title"></h3>
+  <div class="sub" id="popup-sub"></div>
+  <div id="popup-body"></div>
+</div>
+
+<div class="hud" id="editor" hidden>
+  <h2>Edit layout <small id="ed-dirty"></small></h2>
+  <div class="row">
+    <select id="ed-new-kind" aria-label="Device type"></select>
+    <button id="ed-add">+ Add</button>
+  </div>
+  <div class="row">
+    <button id="ed-connect">Connect</button>
+    <button id="ed-arrange" title="Automatically arrange devices in clean tiers from Internet to servers">Auto-arrange</button>
+  </div>
+  <div class="hint" id="ed-hint">Click a device or cable to edit it. Drag a device to move it.</div>
+
+  <div class="sec" id="ed-node" hidden>
+    <b>Device</b>
+    <label>Name <input type="text" id="f-name" maxlength="80"></label>
+    <label>Details <input type="text" id="f-sub" maxlength="120" placeholder="IP address, model…"></label>
+    <label>Type <select id="f-kind"></select></label>
+    <div id="f-rot-wrap">
+      <label>Rotation
+        <div class="row">
+          <select id="f-rot"><option value="0">0° (default)</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select>
+          <button type="button" id="f-rot90" title="Rotate 90° clockwise (R)">↻ 90°</button>
+        </div>
+      </label>
+    </div>
+    <label>Runs inside <select id="f-host"></select></label>
+    <label id="f-pve-wrap">Proxmox node name <input type="text" id="f-pve" maxlength="64" placeholder="auto when there is one node"></label>
+    <label id="f-vmid-wrap">VMID <input type="text" id="f-vmid" inputmode="numeric" maxlength="9" placeholder="matched by name if empty"></label>
+    <label class="cb"><input type="checkbox" data-role="jellyfin"> Runs Jellyfin</label>
+    <label class="cb"><input type="checkbox" data-role="plex"> Runs Plex</label>
+    <label class="cb"><input type="checkbox" data-role="gateway"> Internet gateway (router)</label>
+    <label class="cb"><input type="checkbox" data-role="internet"> Is the Internet</label>
+    <label class="cb"><input type="checkbox" data-role="lan_attach"> LAN viewers connect here</label>
+    <label class="cb"><input type="checkbox" data-role="glances"> Metrics from Glances</label>
+    <button class="danger" id="f-del">Delete device</button>
+  </div>
+
+  <div class="sec" id="ed-auto" hidden>
+    <b>Detected from Proxmox</b>
+    <div class="hint" id="a-info"></div>
+    <button id="a-pin">Add to layout to rename or connect it</button>
+  </div>
+
+  <div class="sec" id="ed-link" hidden>
+    <b>Cable</b>
+    <div class="hint" id="l-ends"></div>
+    <label>Label <input type="text" id="l-label" maxlength="40" placeholder="1 GbE, 2.5 GbE, Wi-Fi…"></label>
+    <button class="danger" id="l-del">Delete cable</button>
+  </div>
+
+  <div class="sec">
+    <div class="row"><button id="ed-discard">Discard changes</button><button class="primary" id="ed-save" disabled>Save</button></div>
+    <div class="msg" id="ed-msg"></div>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from './vendor/OrbitControls.js';
+import { CSS2DRenderer, CSS2DObject } from './vendor/CSS2DRenderer.js';
+
+const C = { lan: 0xf08a4b, wan: 0x3d95f0, body: 0x3b4352, body2: 0x4f5869, trim: 0x232934,
+            floor: 0x10141a, tile: 0x1d232d, cable: 0x56607a, led: 0x2bc26b, screenOff: 0x0d1117 };
+
+// ---------------------------------------------------------------- renderer / scene
+const host = document.getElementById('scene');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+host.appendChild(renderer.domElement);
+const labelRenderer = new CSS2DRenderer({ element: document.getElementById('labels') });
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0e13);
+scene.fog = new THREE.Fog(0x0b0e13, 70, 120);
+
+const VIEW = 23;
+const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -200, 400);
+camera.position.set(32, 30, 32);
+camera.zoom = 1;
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(-3, 2.5, -2);
+controls.enableDamping = true;
+controls.maxPolarAngle = 1.25;
+controls.minZoom = 0.5; controls.maxZoom = 3;
+controls.enablePan = true;
+
+scene.add(new THREE.HemisphereLight(0xbcd3ff, 0x2a2018, 1.6));
+const sun = new THREE.DirectionalLight(0xfff4e6, 2.4);
+const rim = new THREE.DirectionalLight(0x6fa8ff, .8); rim.position.set(-20, 12, -18); scene.add(rim);
+sun.position.set(18, 30, 10);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -35, right: 35, top: 35, bottom: -35, near: 1, far: 100 });
+sun.shadow.bias = -0.0005;
+scene.add(sun);
+
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshStandardMaterial({ color: C.floor, roughness: 1 }));
+floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+const grid = new THREE.GridHelper(80, 40, 0x1d2430, 0x161b23); grid.position.y = 0.002; scene.add(grid);
+
+const DEFAULT_CAM_OFFSET = new THREE.Vector3(35, 27.5, 34);
+const PREF_KEY = 'homelab_viz_prefs_v1';
+const prefs = { hudCollapsed: false, wifiMode: 'auto', labelMode: 'full', showZones: true, cam: null };
+try {
+  const saved = JSON.parse(localStorage.getItem(PREF_KEY) || 'null');
+  if (saved && typeof saved === 'object') Object.assign(prefs, saved);
+} catch (e) { /* ignore storage errors */ }
+function savePrefs() { try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch (e) { /* ignore */ } }
+let camAnim = null;
+let lastAzimuth = null, lastZoomFar = null;
+
+let resizeTimer = null;
+function resize() {
+  const w = innerWidth, h = innerHeight, a = w / h;
+  const v = a < 1 ? Math.max(VIEW, 25 / a) : VIEW;   // portrait: fit width
+  Object.assign(camera, { left: -v * a / 2, right: v * a / 2, top: v / 2, bottom: -v / 2 });
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h); labelRenderer.setSize(w, h);
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (typeof replaceStreams === 'function' && topo) { replaceStreams(); scheduleZoneLabels(); } }, 180);
+}
+addEventListener('resize', resize); resize();
+
+const zoneGroup = new THREE.Group(); scene.add(zoneGroup);
+const snapMat = new THREE.LineBasicMaterial({ color: 0xf2c14b, transparent: true, opacity: .75 });
+const snapXLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), snapMat);
+const snapZLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), snapMat);
+snapXLine.visible = snapZLine.visible = false; snapXLine.userData.noPick = snapZLine.userData.noPick = true;
+scene.add(snapXLine, snapZLine);
+
+// ---------------------------------------------------------------- helpers
+const mat = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: .6, metalness: .25, ...o });
+function box(w, h, d, m, x = 0, y = 0, z = 0) {
+  const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+  b.position.set(x, y, z); b.castShadow = true; b.receiveShadow = true; return b;
+}
+function edges(mesh, color = 0x4a5466) {
+  const l = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry), new THREE.LineBasicMaterial({ color, transparent: true, opacity: .45 }));
+  mesh.add(l); return mesh;
+}
+function label(html, cls, y) {
+  const el = document.createElement('div'); el.className = cls; el.innerHTML = html;
+  const o = new CSS2DObject(el); o.position.y = y; o.center.set(0.5, 1); return o;
+}
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const leds = [];   // {mesh, phase, rate}
+function led(x, y, z, color = C.led, rate = 1) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(.12, .06, .02), new THREE.MeshBasicMaterial({ color }));
+  m.position.set(x, y, z); leds.push({ m, phase: Math.random() * 6, rate, color: new THREE.Color(color) }); return m;
+}
+function tile(w, d) {
+  const t = box(w, .12, d, mat(C.tile, { roughness: .9, metalness: 0 }), 0, .06, 0);
+  t.castShadow = false; return edges(t, 0x2a3240);
+}
+
+// ---------------------------------------------------------------- device models
+const models = {
+  globe() {
+    const g = new THREE.Group();
+    g.add(tile(5, 5));
+    g.add(box(1.2, .8, 1.2, mat(C.body), 0, .52, 0));
+    const core = new THREE.Mesh(new THREE.SphereGeometry(1.9, 40, 24), mat(0x0f1d33, { roughness: .4, emissive: 0x0a1a33, emissiveIntensity: .6 }));
+    core.position.y = 3.2; core.castShadow = true; g.add(core);
+    const wire = new THREE.Mesh(new THREE.IcosahedronGeometry(2.0, 3), new THREE.MeshBasicMaterial({ color: C.wan, wireframe: true, transparent: true, opacity: .35 }));
+    wire.position.y = 3.2; g.add(wire);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(2.7, .04, 8, 96), new THREE.MeshBasicMaterial({ color: C.wan, transparent: true, opacity: .5 }));
+    ring.position.y = 3.2; ring.rotation.x = Math.PI / 2.3; g.add(ring);
+    g.userData.spin = [wire, ring]; g.userData.port = new THREE.Vector3(0, 1.2, 0); g.userData.labelY = 5.8;
+    return g;
+  },
+  router() {
+    const g = new THREE.Group();
+    g.add(tile(4, 3));
+    const b = edges(box(2.6, .5, 1.7, mat(C.body2), 0, .38, 0)); g.add(b);
+    for (const x of [-.9, .9]) {
+      const a = new THREE.Mesh(new THREE.CylinderGeometry(.06, .08, 1.4, 10), mat(C.trim));
+      a.position.set(x, 1.3, -.7); a.rotation.z = x * .12; a.castShadow = true; g.add(a);
+    }
+    for (let i = 0; i < 5; i++) g.add(led(-.8 + i * .35, .45, .86, i === 0 ? C.wan : C.led, 2 + i));
+    g.userData.port = new THREE.Vector3(0, .4, 0); g.userData.labelY = 2.3;
+    return g;
+  },
+  server() {
+    const g = new THREE.Group();
+    g.add(tile(4, 4));
+    const t = edges(box(2.0, 3.4, 2.6, mat(C.body), 0, 1.82, 0)); g.add(t);
+    g.add(box(1.7, .5, .04, mat(C.trim), 0, 3.0, 1.31));
+    for (let i = 0; i < 4; i++) {
+      g.add(box(1.5, .42, .05, mat(C.body2), 0, .65 + i * .52, 1.31));
+      g.add(led(.6, .65 + i * .52, 1.34, C.led, 4 + i * 1.7));
+    }
+    g.add(led(-.6, 3.0, 1.34, C.wan, .6));
+    for (let i = 0; i < 6; i++) g.add(box(.03, 2.2, .14, mat(C.trim), 1.01, 1.9, -.9 + i * .36));
+    g.userData.port = new THREE.Vector3(0, 1.0, 0); g.userData.labelY = 4.4;
+    return g;
+  },
+  mini() {
+    const g = new THREE.Group();
+    g.add(tile(3, 3));
+    g.add(edges(box(1.5, .55, 1.5, mat(C.body2), 0, .4, 0)));
+    g.add(led(.45, .4, .76, C.led, 1.5));
+    g.userData.port = new THREE.Vector3(0, .4, 0); g.userData.labelY = 1.6;
+    return g;
+  },
+  switch() {
+    const g = new THREE.Group();
+    g.add(tile(4.4, 2.6));
+    g.add(edges(box(3.4, .36, 1.3, mat(C.body2), 0, .3, 0)));
+    for (let i = 0; i < 8; i++) {
+      g.add(box(.26, .14, .03, mat(0x0d1015), -1.25 + i * .36, .32, .66));
+      g.add(led(-1.25 + i * .36, .44, .66, C.led, 3 + (i * 1.3) % 5));
+    }
+    g.userData.port = new THREE.Vector3(0, .3, 0); g.userData.labelY = 1.4;
+    return g;
+  },
+  nas() {
+    const g = new THREE.Group();
+    g.add(tile(3.2, 3.2));
+    g.add(edges(box(1.6, 1.9, 2.0, mat(C.body), 0, 1.07, 0)));
+    for (let i = 0; i < 2; i++) {
+      g.add(box(.62, 1.5, .04, mat(C.body2), -.36 + i * .72, 1.05, 1.01));
+      g.add(led(-.36 + i * .72, 1.65, 1.04, C.led, 5 + i * 2));
+    }
+    g.add(led(.55, .3, 1.04, C.wan, .5));
+    g.userData.port = new THREE.Vector3(0, .6, 0); g.userData.labelY = 2.8;
+    return g;
+  },
+  pc() {
+    const g = new THREE.Group();
+    g.add(tile(3, 3));
+    g.add(edges(box(1.0, 2.1, 2.0, mat(C.body), 0, 1.17, 0)));
+    g.add(box(.7, .08, .03, mat(C.trim), 0, 1.9, 1.01));
+    g.add(led(.3, 1.6, 1.02, C.wan, .8));
+    g.userData.port = new THREE.Vector3(0, .6, 0); g.userData.labelY = 3.0;
+    return g;
+  },
+  ap() {
+    const g = new THREE.Group();
+    g.add(tile(2.6, 2.6));
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(.06, .06, 1.6, 10), mat(C.trim));
+    pole.position.y = .9; pole.castShadow = true; g.add(pole);
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(.9, 1.0, .22, 40), mat(0xd9dee6, { roughness: .4, metalness: 0 }));
+    disc.position.y = 1.8; disc.castShadow = true; g.add(disc);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(.62, .035, 8, 48), new THREE.MeshBasicMaterial({ color: C.wan }));
+    ring.rotation.x = Math.PI / 2; ring.position.y = 1.92; g.add(ring);
+    g.userData.port = new THREE.Vector3(0, .3, 0); g.userData.labelY = 2.6;
+    return g;
+  },
+  hypervisor(nGuests = 0) {
+    const g = new THREE.Group();
+    const cols = Math.min(5, Math.max(1, Math.ceil(Math.sqrt(nGuests)))), rows = Math.max(1, Math.ceil(nGuests / cols));
+    const w = Math.max(4.4, cols * 1.6 + 1), d = Math.max(3.2, rows * 1.6 + 1);
+    g.add(tile(w + 1, d + 1));
+    g.add(edges(box(w, 1.1, d, mat(C.body), 0, .67, 0)));
+    for (let i = 0; i < 3; i++) g.add(box(w * .8, .14, .04, mat(C.trim), 0, .45 + i * .26, d / 2 + .01));
+    g.add(led(-w / 2 + .4, .95, d / 2 + .03, C.led, 3)); g.add(led(-w / 2 + .7, .95, d / 2 + .03, C.wan, 1.1));
+    // glass tray the guests sit in
+    g.add(box(w - .1, .06, d - .1, mat(0x0c141a, { roughness: .95, metalness: 0 }), 0, 1.26, 0));
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(w, 2.1, d), new THREE.MeshStandardMaterial({ color: 0x7fd6e0, transparent: true, opacity: .06, depthWrite: false }));
+    glass.position.y = 2.3; glass.userData.noPick = true; g.add(glass);
+    glass.add(new THREE.LineSegments(new THREE.EdgesGeometry(glass.geometry), new THREE.LineBasicMaterial({ color: 0x5fc9d6, transparent: true, opacity: .55 })));
+    g.userData.port = new THREE.Vector3(0, .6, 0); g.userData.labelY = 4.0; g.userData.side = new THREE.Vector3(w / 2 + .4, 1.6, d / 2);
+    g.userData.slot = i => new THREE.Vector3(((i % cols) - (cols - 1) / 2) * 1.6, 1.28, (Math.floor(i / cols) - (rows - 1) / 2) * 1.6);
+    return g;
+  },
+  lxc() {
+    const g = new THREE.Group();
+    const c = box(.95, .95, .95, mat(C.body2), 0, .48, 0); g.add(c);
+    c.add(new THREE.LineSegments(new THREE.EdgesGeometry(c.geometry), new THREE.LineBasicMaterial({ color: 0x00c9a0 })));
+    g.add(led(.3, .75, .49, 0x00c9a0, 2.2));
+    g.userData.port = new THREE.Vector3(0, .3, 0); g.userData.labelY = 1.5; g.userData.guest = true;
+    return g;
+  },
+  vm() {
+    const g = new THREE.Group();
+    const c = box(1.05, .85, .95, mat(C.body2), 0, .43, 0); g.add(c);
+    c.add(new THREE.LineSegments(new THREE.EdgesGeometry(c.geometry), new THREE.LineBasicMaterial({ color: 0x7aa7ff })));
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(.75, .45), new THREE.MeshBasicMaterial({ color: 0x2b5aa8 }));
+    scr.position.set(0, .48, .48); g.add(scr);
+    g.userData.port = new THREE.Vector3(0, .3, 0); g.userData.labelY = 1.4; g.userData.guest = true;
+    return g;
+  },
+  laptop(color) {
+    const g = new THREE.Group();
+    g.add(box(1.9, .09, 1.3, mat(C.body2), 0, .05, 0));
+    const lid = new THREE.Group(); lid.position.set(0, .1, -.62); lid.rotation.x = -.28;
+    lid.add(box(1.9, 1.25, .06, mat(C.body2), 0, .62, 0));
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 1.08), new THREE.MeshBasicMaterial({ color }));
+    scr.position.set(0, .64, .035); lid.add(scr); g.add(lid);
+    g.userData.screen = scr; g.userData.port = new THREE.Vector3(0, .1, 0); g.userData.labelY = 2.9;
+    return g;
+  },
+  tv(color) {
+    const g = new THREE.Group();
+    g.add(box(1.2, .08, .6, mat(C.trim), 0, .04, 0));
+    g.add(box(.12, .8, .12, mat(C.trim), 0, .45, 0));
+    g.add(box(2.8, 1.65, .1, mat(0x14181f), 0, 1.6, 0));
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(2.65, 1.5), new THREE.MeshBasicMaterial({ color }));
+    scr.position.set(0, 1.6, .055); g.add(scr);
+    g.userData.screen = scr; g.userData.port = new THREE.Vector3(0, .2, 0); g.userData.labelY = 2.9;
+    return g;
+  },
+  phone(color) {
+    const g = new THREE.Group();
+    g.add(box(.5, .08, .5, mat(C.trim), 0, .04, 0));
+    const p = new THREE.Group(); p.position.set(0, .1, 0); p.rotation.x = -.35;
+    p.add(box(.6, 1.15, .07, mat(0x14181f), 0, .58, 0));
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(.52, 1.02), new THREE.MeshBasicMaterial({ color }));
+    scr.position.set(0, .58, .04); p.add(scr); g.add(p);
+    g.userData.screen = scr; g.userData.port = new THREE.Vector3(0, .1, 0); g.userData.labelY = 1.6;
+    return g;
+  },
+};
+function clientKind(s) {
+  const k = `${s.client} ${s.device}`.toLowerCase();
+  if (/(tv|roku|tizen|webos|kodi|shield|fire|chromecast|xbox|playstation|infuse|swiftfin.*tv)/.test(k)) return 'tv';
+  if (/(iphone|ipad|android|ios|mobile|phone|findroid)/.test(k)) return 'phone';
+  return 'laptop';
+}
+const KINDS = { server: 'Server', hypervisor: 'Proxmox / hypervisor', lxc: 'LXC container', vm: 'Virtual machine', switch: 'Switch', router: 'Router',
+  nas: 'NAS', pc: 'PC', mini: 'Mini PC', ap: 'Wi-Fi access point', globe: 'Internet' };
+const hostOf = n => n.host && topo.nodes.some(h => h.id === n.host) ? n.host : null;
+
+// ---------------------------------------------------------------- cables & graph
+function arc(a, b, lift) {
+  const mid = a.clone().lerp(b, .5); mid.y += lift ?? (1 + a.distanceTo(b) * .12);
+  return new THREE.QuadraticBezierCurve3(a.clone(), mid, b.clone());
+}
+function cable(curve, color = C.cable, r = .07, opacity = 1, parent = scene) {
+  const m = new THREE.Mesh(new THREE.TubeGeometry(curve, 48, r, 8, false),
+    new THREE.MeshStandardMaterial({ color, roughness: .8, transparent: opacity < 1, opacity }));
+  m.castShadow = opacity === 1; parent.add(m); return m;
+}
+function disposeTree(o) {
+  o.traverse(x => { if (x.isCSS2DObject) x.element.remove(); if (x.geometry && x.geometry !== sphereGeo && x.geometry !== haloGeo) x.geometry.dispose(); });
+}
+const portOf = id => { const n = nodes[id]; return n.position.clone().add(n.userData.port); };
+const has = id => id && nodes[id];
+
+// shortest hop path between two nodes over the drawn cables (BFS); null if not connected
+function route(from, to) {
+  if (!has(from) || !has(to)) return null;
+  const adj = {};
+  const edge = (a, b) => { (adj[a] ||= []).push(b); (adj[b] ||= []).push(a); };
+  for (const l of topo.links) edge(l.a, l.b);
+  for (const n of allNodes()) if (hostOf(n)) edge(n.id, n.host);   // virtual bridge inside the hypervisor
+  const prev = { [from]: null }, q = [from];
+  while (q.length) {
+    const cur = q.shift();
+    if (cur === to) { const p = []; for (let c = to; c !== null; c = prev[c]) p.unshift(c); return p; }
+    for (const nx of adj[cur] || []) if (!(nx in prev)) { prev[nx] = cur; q.push(nx); }
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- topology (static part)
+const topoGroup = new THREE.Group(); scene.add(topoGroup);
+let topo, nodes = {}, linkMeshes = [];
+const linkLabelEls = new Map();   // link -> its text label (CSS2DObject)
+let autoNodes = [], autoSig = '', pveLive = {}, hostLive = {}, openList = null;   // openList: host whose guest popup is shown   // Proxmox: auto-detected guests + live data by node id
+const allNodes = () => [...topo.nodes, ...autoNodes];
+let fbxId = null, fbxLive = null;   // Freebox: node (the gateway role) and latest data
+const BAND = { '2d4g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz' };
+const fbxHost = ip => fbxLive?.hosts?.find(h => h.ips.includes(ip));
+const sigClass = d => d == null ? '' : d >= -67 ? 'ok' : d < -75 ? 'bad' : 'warn';
+const portOfMac = mac => fbxLive?.ports?.find(p => p.macs.includes(mac));
+const spd = v => v >= 1000 ? `${v / 1000} Gb/s` : `${v} Mb/s`;
+let adgLive = null;
+const kfmt = n => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)}k` : String(n);
+// DNS activity of a device, summed over all its addresses (IPv4 + IPv6) and both AdGuard instances
+function dnsOf(h) {
+  const cl = adgLive?.clients; if (!cl || !h) return null;
+  let q = 0, b = 0; for (const a of new Set([...(h.addrs || []), ...h.ips])) { const c = cl[a]; if (c) { q += c.q; b += c.b; } }
+  return q || b ? { q, b } : null;
+}
+const sinceTxt = () => adgLive?.blocked_since ? new Date(adgLive.blocked_since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+function connText(h) {
+  const pt = h.conn !== 'wifi' && portOfMac(h.mac);
+  if (pt) return `Ethernet · port ${pt.id}`;
+  if (h.conn === 'wifi') return `Wi-Fi ${BAND[h.band] || h.band || ''} · ${h.signal} dBm`;
+  return h.conn === 'ethernet' ? 'Ethernet' : (h.conn || '');
+}
+let trLive = null, trId = null;   // Transmission data and the node it runs on
+let glId = null, glLive = null;   // node that shows Glances metrics, and the latest Glances data
+function resolveGlances(st) {
+  glLive = st?.glances?.up ? st.glances : null;
+  if (!st?.glances) return null;
+  if (has(topo.glances)) return topo.glances;
+  const ip = st.glances.host?.ip;
+  return ip ? (topo.nodes.find(n => (n.sub || '').split(/[\s·,]+/).includes(ip))?.id ?? null) : null;
+}
+const findNode = id => topo.nodes.find(n => n.id === id) || autoNodes.find(n => n.id === id);
+const selRing = new THREE.Mesh(new THREE.RingGeometry(2.3, 2.55, 48), new THREE.MeshBasicMaterial({ color: 0xf2c14b, transparent: true, opacity: .9 }));
+selRing.rotation.x = -Math.PI / 2; selRing.position.y = .14; selRing.visible = false; scene.add(selRing);
+
+async function loadTopology() {
+  topo = await (await fetch('/api/topology', { cache: 'no-store' })).json();
+  topo.nodes ||= []; topo.links ||= []; topo.media_servers ||= {};
+  if (topo.media_server && !topo.media_servers.jellyfin) topo.media_servers.jellyfin = topo.media_server;
+}
+
+const fmtRate = b => b < 1e3 ? '0' : b < 1e6 ? `${(b / 1e3).toFixed(0)} kb/s` : `${(b / 1e6).toFixed(1)} Mb/s`;
+const gb = b => (b / 1073741824).toFixed(b < 10737418240 ? 1 : 0);
+function nodeLabelHTML(n) {
+  const g = pveLive[n.id], h = hostLive[n.id];
+  let sub = n.sub, live = '';
+  if (g) {
+    sub ||= `${g.type === 'qemu' ? 'VM' : 'LXC'} ${g.vmid}${g.ips?.length ? ' · ' + g.ips[0] : ''}`;
+    live = g.status !== 'running' ? `<span class="live off">${esc(g.status)}</span>`
+      : `<span class="live">↓${fmtRate(g.rx_bps)} ↑${fmtRate(g.tx_bps)} · ${(g.cpu * 100).toFixed(0)}% CPU · ${gb(g.mem)} GB</span>`;
+  }
+  if (n.id === glId && glLive) {
+    const H = glLive.host, nic = H.nic;
+    live = `<span class="live">CPU ${H.cpu.toFixed(0)}% · RAM ${gb(H.mem_used)}/${gb(H.mem_total)} GB${H.temp != null ? ` · ${H.temp.toFixed(0)}°C` : ''}</span>`
+      + (nic ? `<span class="live more">${esc(nic.name)} ↓${fmtRate(nic.rx_bps)} ↑${fmtRate(nic.tx_bps)}</span>` : '')
+      + (trLive && trId === n.id ? `<span class="live tr more">Torrents ↓${fmtRate(trLive.dl_bps)} ↑${fmtRate(trLive.ul_bps)} · ${trLive.seeding} seeding</span>` : '')
+      + (glLive.tunnel ? `<span class="live more" style="color:#ff6fae">Remote access ${glLive.tunnel.running ? `↓${fmtRate(glLive.tunnel.rx_bps)} ↑${fmtRate(glLive.tunnel.tx_bps)}` : esc(glLive.tunnel.status)}</span>` : '')
+      + `<span class="tip more">${openList === n.id ? 'click to hide' : `click for storage, torrents & ${glLive.containers.length} containers`}</span>`;
+  } else if (n.id === glId) live = '<span class="live off">Glances unreachable</span>';
+  const bw = b => b >= 1e9 ? `${+(b / 1e9).toFixed(1)} Gb` : `${(b / 1e6).toFixed(0)} Mb`;
+  if (n.id === fbxId && fbxLive) {
+    const c = fbxLive.connection, sy = fbxLive.system || {};
+    const t = Math.max(...(sy.sensors || []).map(x => x.value)), fan = sy.fans?.[0]?.value;
+    live = `<span class="live">${c.state === 'up' ? (c.media === 'ftth' ? 'Fibre' : 'Internet') : 'Internet ' + esc(c.state)} ↓${fmtRate(c.rx_bps)} ↑${fmtRate(c.tx_bps)}</span><span class="live more">line ${bw(c.bw_down)} / ${bw(c.bw_up)}</span>`
+      + `<span class="live more">${isFinite(t) ? t + '°C' : ''}${fan ? ` · fan ${fan} rpm` : ''} · ${fbxLive.hosts?.length ?? '?'} devices online</span>`
+      + (fbxLive.vpn?.conns?.length ? `<span class="live more" style="color:#ffd166">VPN: ${fbxLive.vpn.conns.map(c => esc(c.user)).join(', ')}</span>` : '')
+      + `<span class="tip more">${openList === n.id ? 'click to hide' : 'click for ports & devices'}</span>`;
+  } else if (n.id === fbxId) live = '<span class="live off">Freebox API unreachable</span>';
+  if (h) live = `<span class="live">${esc(h.node)} · CPU ${(h.cpu * 100).toFixed(0)}% · RAM ${gb(h.mem)}/${gb(h.maxmem)} GB</span>`;
+  if (allNodes().some(k => k.host === n.id)) live += `<span class="tip more">${openList === n.id ? 'click to hide' : 'click for containers & VMs'}</span>`;
+  // guests inside a host: just a small name tag; their details are listed under the host's label
+  if (hostOf(n)) return g && g.status !== 'running' ? '' : `<b>${esc(n.name)}</b>`;   // stopped guests: no floating tag
+  return `<b>${esc(n.name)}</b><span>${esc(sub)}</span>${live}`;
+}
+const tb = b => b >= 1e12 ? `${(b / 1e12).toFixed(b >= 1e13 ? 1 : 2)} TB` : `${(b / 1e9).toFixed(0)} GB`;
+const fillClass = p => p >= 90 ? 'bad' : p >= 80 ? 'warn' : 'ok';
+const FILLCOL = { ok: 0x00c9a0, warn: 0xe8b23a, bad: 0xef5b5b };
+const diskTotals = st => (st?.disks || []).reduce((a, d) => [a[0] + d.read_bps, a[1] + d.write_bps], [0, 0]);
+function volumeBarsHTML(st, compact) {
+  return (st?.volumes || []).map(v => `<div class="vol${compact ? ' c' : ''}"><div class="vt"><b>${esc(v.name)}</b><span>${compact ? `${v.percent.toFixed(0)}% · ${tb(v.used)} / ${tb(v.size)}` : `${v.type === 'zfs' ? 'ZFS · ' : ''}${tb(v.used)} / ${tb(v.size)} · ${tb(v.free)} free`}</span></div>
+    <div class="vbar"><i class="${fillClass(v.percent)}" style="width:${Math.min(100, v.percent).toFixed(1)}%"></i><em>${v.percent.toFixed(0)}%</em></div></div>`).join('');
+}
+function storageHTML() {
+  const st = glLive?.storage; if (!st?.volumes?.length) return '';
+  const busy = (st.disks || []).filter(d => d.read_bps + d.write_bps >= 8e3);
+  const [r, w] = diskTotals(st);
+  return `<div class="stor"><div class="grp">Storage</div>${volumeBarsHTML(st)}
+    <div class="dk">Disks: read ${fmtRate(r)} · write ${fmtRate(w)}${busy.length ? ' — busy: ' + busy.map(d => `${esc(d.name)} ↓${fmtRate(d.read_bps)} ↑${fmtRate(d.write_bps)}`).join(', ') : ''}</div></div>`;
+}
+let dlLive = null;
+const etaText = s => s == null || s < 0 ? '' : s < 60 ? `${s}s` : s < 3600 ? `${Math.round(s / 60)} min` : s < 86400 ? `${Math.floor(s / 3600)}h ${Math.round(s % 3600 / 60)}m` : `${Math.floor(s / 86400)}d ${Math.floor(s % 86400 / 3600)}h`;
+const dlStalled = d => /paused|warning|failed|stalled/i.test(d.status) || (d.status === 'downloading' && !d.timeleft && d.progress < 1);
+// Sonarr/Radarr "timeleft" is a .NET TimeSpan string: "[d.]hh:mm:ss"
+function timeLeft(t) {
+  const m = /^(?:(\d+)\.)?(\d+):(\d+):(\d+)/.exec(t || ''); if (!m) return '';
+  const days = +(m[1] || 0), h = +m[2], min = +m[3];
+  return days ? `${days}d ${h}h` : h ? `${h}h ${min}m` : min ? `${min} min` : '< 1 min';
+}
+function dlStatus(d) {
+  if (d.progress >= 1 || /import/i.test(d.state)) return d.state === 'imported' ? 'imported' : 'importing';
+  const st = esc(d.status || 'queued'), tl = timeLeft(d.timeleft);
+  return d.status === 'downloading' ? (tl ? `${tl} left` : 'downloading, no ETA') : st;
+}
+const posterImg = d => d.poster ? `<img src="${esc(d.poster)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : '<img alt="">';
+const dlTitle = d => `${esc(d.title)}${d.year && !d.episode ? ` (${d.year})` : ''}`;
+function downloadCardHTML(d) {
+  return `<div class="dlc ${dlStalled(d) ? 'stalled' : ''}">${posterImg(d)}<div style="min-width:0">
+    <div class="t">${dlTitle(d)}</div>${d.episode ? `<div class="e">${esc(d.episode)}</div>` : ''}
+    <div class="bar"><i style="width:${(d.progress * 100).toFixed(1)}%"></i></div>
+    <div>${(d.progress * 100).toFixed(0)}% · ${dlStatus(d)}</div><div>${d.app === 'sonarr' ? 'Sonarr' : 'Radarr'}</div></div></div>`;
+}
+function downloadsHTML() {
+  const ds = dlLive?.items || []; if (!ds.length) return '';
+  return `<div class="stor"><div class="grp">Downloads (Sonarr / Radarr) · ${ds.length}</div>${ds.slice(0, 10).map(d => `<div class="dli ${dlStalled(d) ? 'stalled' : ''}">${posterImg(d)}<div>
+    <div class="t">${dlTitle(d)}</div><div>${esc(d.episode || d.release)}</div>
+    <div class="bar"><i style="width:${(d.progress * 100).toFixed(1)}%"></i></div>
+    <div>${(d.progress * 100).toFixed(1)}% of ${tb(d.size)} · ${dlStatus(d)}${d.warnings?.length ? ` · <span style="color:#e8b23a">${esc(d.warnings[0])}</span>` : ''}</div></div></div>`).join('')}</div>`;
+}
+function torrentHTML() {
+  const t = trLive; if (!t) return '';
+  const rows = t.torrents.slice(0, 8).map(x => `<div><i class="dot ${x.status === 'downloading' ? 'warn' : 'ok'}"></i><em>${(x.pct * 100).toFixed(0)}%</em><b class="nm" title="${esc(x.name)}">${esc(x.name)}</b>
+    <em>${esc(x.status)} · ${x.peers} peers</em><span class="tr">↓${fmtRate(x.dl_bps)} ↑${fmtRate(x.ul_bps)}</span></div>`).join('');
+  return `<div class="stor"><div class="grp">Torrents (Transmission, via VPN)</div>
+    <div class="dk" style="margin-bottom:6px"><span class="tr">↓${fmtRate(t.dl_bps)} ↑${fmtRate(t.ul_bps)}</span> · ${t.total} torrents: ${t.seeding} seeding, ${t.downloading} downloading, ${t.stopped} stopped${t.errors ? ` · <span style="color:#ff8b8e">${t.errors} with errors</span>` : ''}</div>
+    ${rows ? `<div class="gl">${rows}</div>` : '<div class="dk">No torrent transferring right now.</div>'}</div>`;
+}
+function containerListHTML() {
+  if (!glLive) return '';
+  const up = c => /running|healthy|starting|unhealthy/.test(c.status);
+  const act = c => (c.rx_bps || 0) + (c.tx_bps || 0) + c.cpu * 1e5;   // busiest first
+  const run = glLive.containers.filter(up).sort((a, b) => act(b) - act(a)), off = glLive.containers.filter(c => !up(c));
+  const MAX = 14, shown = run.slice(0, MAX);
+  const row = c => `<div><i class="dot ${c.status === 'unhealthy' ? 'bad' : 'ok'}"></i><em>${c.status === 'healthy' ? '♥' : ''}</em><b>${esc(c.name)}</b>
+    <em>${c.host_net ? 'host net' : `↓${fmtRate(c.rx_bps || 0)} ↑${fmtRate(c.tx_bps || 0)}`}</em>
+    <span>${c.cpu.toFixed(1)}% CPU · ${(c.mem / 1048576).toFixed(0)} MB</span></div>`;
+  const more = run.length > MAX ? `<div class="offrow"><i class="dot ok"></i><span class="off">+ ${run.length - MAX} more, idle: ${run.slice(MAX).map(c => esc(c.name)).join(', ')}</span></div>` : '';
+  const offRow = off.length ? `<div class="offrow"><i class="dot"></i><span class="off">Stopped (${off.length}): ${off.map(c => esc(c.name)).join(', ')}</span></div>` : '';
+  return `<div class="gl"><div class="hd"><i></i><em></em><b>${run.length} running</b><em>network</em><span>CPU · RAM</span></div>${shown.map(row).join('')}${more}${offRow}</div>`;
+}
+function deviceListHTML() {
+  if (!fbxLive?.hosts) return '';
+  const act = h => h.down_bps + h.up_bps;
+  const hs = [...fbxLive.hosts].sort((a, b) => act(b) - act(a) || a.name.localeCompare(b.name));
+  const MAX = 18, shown = hs.slice(0, MAX);
+  const link = h => h.conn === 'wifi' ? `${BAND[h.band] || h.band || 'Wi-Fi'} ${h.signal} dBm` : portOfMac(h.mac) ? `Ethernet port ${portOfMac(h.mac).id}` : h.conn === 'ethernet' ? 'Ethernet' : '';
+  const row = h => `<div><i class="dot ${h.conn === 'wifi' ? sigClass(h.signal) : 'ok'}"></i><em>${esc(h.ips[0] || '')}</em><b class="nm" title="${esc(h.name || h.mac)}">${esc(h.name || h.mac)}</b>
+    <em>${esc(link(h))}</em><span>${act(h) >= 1e3 ? `↓${fmtRate(h.down_bps)} ↑${fmtRate(h.up_bps)}` : ''}${(d => d ? `<em style="margin-left:6px" title="DNS queries in 24 h · blocked since ${sinceTxt()}">${kfmt(d.q)} DNS${d.b ? ` · <span style="color:#ff8b8e">${d.b} blk</span>` : ''}</em>` : '')(dnsOf(h))}</span></div>`;
+  const more = hs.length > MAX ? `<div class="offrow"><i class="dot"></i><span class="off">+ ${hs.length - MAX} more, idle: ${hs.slice(MAX).map(h => esc(h.name || h.mac)).join(', ')}</span></div>` : '';
+  const ports = (fbxLive.ports || []).map(p => `<div><i class="dot ${p.link === 'up' ? 'ok' : ''}"></i><em>port ${p.id}</em><b>${esc(p.name)}</b>
+    <em>${p.link === 'up' ? `${spd(+p.speed)} ${esc(p.duplex)}` : 'no link'}</em><span>${p.link === 'up' ? `${p.macs.length} devices · ↓${fmtRate(p.tx_bps)} ↑${fmtRate(p.rx_bps)}` : ''}</span></div>`).join('');
+  const portHd = ports ? `<div class="hd"><i></i><em></em><b>Ethernet ports</b><em>link</em><span>behind it · traffic</span></div>${ports}<div class="offrow"><i></i><span></span></div>` : '';
+  return `<div class="gl">${portHd}<div class="hd"><i></i><em>IP</em><b>${hs.length} online</b><em>Wi-Fi / wired</em><span>traffic</span></div>${shown.map(row).join('')}${more}</div>`;
+}
+function nasChartsHTML() {
+  const body = `${chart('CPU & RAM', 'p-nas', [{ key: 'nas_cpu', color: C_CPU, label: 'CPU' }, { key: 'nas_mem', color: C_MEM, label: 'RAM' }], { max: 100, fmt: fmtPct })}
+    ${chart('Temperature', 'p-temp', [{ key: 'nas_temp', color: '#e8b23a', label: 'CPU' }], { fmt: fmtDeg })}
+    ${chart('Network card', 'p-nic', [{ key: 'nas_tx', color: C_UP, label: 'out' }, { key: 'nas_rx', color: C_DOWN, label: 'in' }])}
+    ${chart('Disks', 'p-disk', [{ key: 'disk_r', color: '#5fd4c0', label: 'read' }, { key: 'disk_w', color: '#e8b23a', label: 'write' }])}
+    ${chart('Remote access (Pangolin tunnel)', 'p-tun', [{ key: 'tun_tx', color: '#ff6fae', label: 'to visitors' }, { key: 'tun_rx', color: '#ffc2dc', label: 'from visitors' }])}
+    ${chart('Torrents', 'p-tr', [{ key: 'tr_ul', color: C_TR, label: 'up' }, { key: 'tr_dl', color: '#e3c8fb', label: 'down' }])}
+    ${chart('Plex + Jellyfin streams', 'p-str', [{ key: 'streams_bps', color: '#f08a4b', label: 'streams' }])}`;
+  return body.trim() ? `<div class="stor"><div class="grp">Last 24 hours</div>${body}</div>` : '';
+}
+function vpnHTML() {
+  const v = fbxLive?.vpn; if (!v?.servers?.length) return '';
+  const on = v.servers.filter(x => x.state === 'started');
+  const byUser = new Map(v.conns.map(c => [c.user, c]));
+  const users = [...v.users].sort((a, b) => !!byUser.get(b.login) - !!byUser.get(a.login) || a.login.localeCompare(b.login));
+  return `<div class="stor"><div class="grp">VPN server</div>
+    <div class="dk" style="margin-bottom:4px">${on.length ? on.map(x => `<span><i class="dot ok" style="width:7px;height:7px;box-shadow:none"></i> ${esc(x.name === 'wireguard' ? 'WireGuard' : x.name)} on</span>`).join(' &nbsp; ') : 'No VPN server running'}
+      <span style="color:var(--muted)"> · ${v.conns.length} connected · ${v.users.length} users</span></div>
+    ${spark('p-vpn', [{ key: 'vpn_bps', color: '#ffd166', label: 'VPN traffic' }], { h: 30 })}
+    <div class="gl"><div class="hd"><i></i><em>VPN IP</em><b>User</b><em>From</em><span>Connected · traffic</span></div>
+      ${users.map(u => { const c = byUser.get(u.login);
+        return `<div><i class="dot ${c ? 'ok' : 'off'}"></i><em>${esc(u.ip || '')}</em><b class="nm">${esc(u.login)}</b><em>${c ? esc(c.src_ip || '') : ''}</em>
+          <span>${c ? `${ago(c.since)} · ↓${fmtBytes(c.down_bytes)} ↑${fmtBytes(c.up_bytes)}` : '<span style="color:var(--muted)">offline</span>'}</span></div>`; }).join('')}
+    </div></div>`;
+}
+function dnsHTML() {
+  const a = adgLive; if (!a) return '';
+  const pct = a.queries ? a.blocked / a.queries * 100 : 0;
+  const name = ip => { const h = fbxLive?.hosts?.find(h => (h.addrs || h.ips).includes(ip)); return h ? h.name || ip : ip; };
+  const busiest = Object.entries(a.clients).sort((x, y) => y[1].q - x[1].q).slice(0, 6);
+  const blockers = Object.entries(a.clients).filter(([, c]) => c.b).sort((x, y) => y[1].b - x[1].b).slice(0, 5);
+  // the same device can show up under several addresses: merge rows by name
+  const merge = rows => { const m = new Map(); for (const [ip, c] of rows) { const n = name(ip), o = m.get(n) || { q: 0, b: 0 }; o.q += c.q; o.b += c.b; m.set(n, o); } return [...m]; };
+  return `<div class="stor"><div class="grp">DNS · AdGuard Home</div>
+    <div class="dk" style="margin-bottom:4px">${a.instances.map(i => `<span title="${esc(i.version || '')}"><i class="dot ${i.up ? (i.protection ? 'ok' : 'warn') : 'bad'}" style="width:7px;height:7px;box-shadow:none"></i> ${esc(i.host)} ${i.up ? (i.protection ? `${i.avg_ms} ms` : 'protection OFF') : 'unreachable'}</span>`).join(' &nbsp; ')}</div>
+    <div class="dk"><b style="color:var(--text)">${kfmt(a.queries)}</b> queries in 24 h · <b style="color:#ff8b8e">${kfmt(a.blocked)}</b> blocked (${pct.toFixed(1)}%)</div>
+    ${spark('p-dns', [{ key: 'dns_q', color: '#5fd4c0', label: 'queries' }, { key: 'dns_blocked', color: '#ef5b5b', label: 'blocked' }], { h: 40, fmt: v => `${kfmt(Math.round(v))}/h`, gap: 4000 })}
+    <div class="gl" style="margin-top:6px"><div class="hd"><i></i><em></em><b>Busiest devices</b><em>queries</em><span>blocked*</span></div>
+      ${merge(busiest).map(([n, c]) => `<div><i class="dot ok"></i><em></em><b class="nm">${esc(n)}</b><em>${kfmt(c.q)}</em><span>${c.b || ''}</span></div>`).join('')}
+      <div class="hd" style="padding-top:6px"><i></i><em></em><b>Top blocked domains</b><em>hits</em><span></span></div>
+      ${a.top_blocked.slice(0, 5).map(([d, n]) => `<div><i class="dot bad"></i><em></em><b class="nm" title="${esc(d)}">${esc(d)}</b><em>${kfmt(n)}</em><span></span></div>`).join('')}
+      ${blockers.length ? `<div class="hd" style="padding-top:6px"><i></i><em></em><b>Most blocked devices*</b><em></em><span></span></div>
+      ${merge(blockers).map(([n, c]) => `<div><i class="dot warn"></i><em></em><b class="nm">${esc(n)}</b><em>${c.b}</em><span></span></div>`).join('')}` : ''}
+    </div><div class="dk">* blocked counts from the recent query log, since ${sinceTxt()}</div></div>`;
+}
+function fbxChartsHTML() {
+  return `<div class="stor">${chart('Internet · last 24 hours', 'p-inet', [{ key: 'inet_down', color: C_DOWN, label: 'down' }, { key: 'inet_up', color: C_UP, label: 'up' }], { h: 60 })}</div>`;
+}
+const popupHTML = n => n.id === glId ? nasChartsHTML() + storageHTML() + (trId === n.id ? downloadsHTML() + torrentHTML() : '') + containerListHTML() : n.id === fbxId ? fbxChartsHTML() + vpnHTML() + dnsHTML() + deviceListHTML() : (hostLive[n.id] ? `<div class="stor">${chart('CPU & RAM · last 24 hours', 'p-pve', [{ key: 'pve_cpu', color: C_CPU, label: 'CPU' }, { key: 'pve_mem', color: C_MEM, label: 'RAM' }], { max: 100, fmt: fmtPct })}</div>` : '') + guestListHTML(n);
+function guestListHTML(n) {
+  const kids = allNodes().filter(k => k.host === n.id);
+  const isOff = k => pveLive[k.id] && pveLive[k.id].status !== 'running';
+  const off = kids.filter(isOff);
+  const rows = kids.filter(k => !isOff(k)).map(k => {
+    const kg = pveLive[k.id], on = kg?.status === 'running';
+    const what = kg ? (kg.type === 'qemu' ? 'VM' : 'LXC') : (KINDS[k.kind] || k.kind);
+    const stat = !kg ? (k.sub ? esc(k.sub) : '') : !on ? esc(kg.status)
+      : `↓${fmtRate(kg.rx_bps)} ↑${fmtRate(kg.tx_bps)} · ${(kg.cpu * 100).toFixed(0)}% CPU · ${gb(kg.mem)} GB`;
+    return `<div><i class="dot ${kg ? (on ? 'ok' : '') : ''}"></i><em>${kg ? kg.vmid : ''}</em><b>${esc(k.name)}</b><em>${kg?.ips?.length ? esc(kg.ips[0]) : what}</em><span>${stat}</span></div>`;
+  }).join('');
+  const offRow = off.length ? `<div class="offrow"><i class="dot"></i><span class="off">Stopped (${off.length}): ${off.map(k => esc(k.name)).join(', ')}</span></div>` : '';
+  return rows || offRow ? `<div class="gl">${rows}${offRow}</div>` : '';
+}
+
+function buildTopology() {
+  for (const o of [...topoGroup.children]) { disposeTree(o); topoGroup.remove(o); }
+  leds.length = 0; nodes = {}; linkMeshes = []; linkLabelEls.clear();
+  const guests = {}, all = allNodes();
+
+  const vm = n => pveLive[n.id]?.vmid ?? n.vmid ?? 1e9;
+  const ordered = [...all.filter(n => !hostOf(n)), ...all.filter(n => hostOf(n)).sort((a, b) => vm(a) - vm(b))];
+  for (const n of ordered) if (hostOf(n)) (guests[n.host] ||= []).push(n.id);
+  for (const n of ordered) {
+    const g = (models[n.kind] || models.mini)((guests[n.id] || []).length); g.position.set(n.x, 0, n.z);
+    if (hostOf(n)) {
+      const h = nodes[n.host], i = guests[n.host].indexOf(n.id);
+      const off = h.userData.slot ? h.userData.slot(i).clone() : new THREE.Vector3(1.5 * i - 1, h.userData.labelY - .6, 0);
+      if (h.rotation.y) off.applyAxisAngle(new THREE.Vector3(0, 1, 0), h.rotation.y);
+      g.position.copy(h.position).add(off);
+      g.rotation.y = h.rotation.y;
+    } else if (n.rot) {
+      g.rotation.y = (n.rot * Math.PI) / 180;
+    }
+    const lab = label(nodeLabelHTML(n), hostOf(n) ? 'node-label guest' : 'node-label', g.userData.labelY);
+    g.add(lab); g.userData.labelEl = lab.element; g.userData.nodeId = n.id;
+    g.userData.hasPopup = !!guests[n.id] || n.id === glId || n.id === fbxId;   // click opens the details panel
+    nodes[n.id] = g; topoGroup.add(g);
+  }
+  topo.links.forEach((l, i) => {
+    if (!has(l.a) || !has(l.b)) return;
+    const c = arc(portOf(l.a), portOf(l.b), 1.2);
+    const m = cable(c, C.cable, .07, 1, topoGroup); m.userData.linkIndex = i; linkMeshes.push(m);
+    // fat invisible hit target so thin cables are easy to click
+    const hit = new THREE.Mesh(new THREE.TubeGeometry(c, 24, .45, 6, false), new THREE.MeshBasicMaterial({ visible: false }));
+    hit.userData.linkIndex = i; m.add(hit);
+    if (l.label) { const lab = label(esc(l.label), 'link-label', 0); lab.position.copy(c.getPoint(.5)).add(new THREE.Vector3(0, .5, 0)); topoGroup.add(lab); linkLabelEls.set(l, lab); }
+  });
+  topoGroup.updateMatrixWorld(true);   // so picking works before the next frame is drawn
+  syncZones();
+  refreshSelection();
+}
+
+// ---------------------------------------------------------------- live clients & streams
+// client spots, relative to the node they hang off (LAN: lan_attach/gateway, WAN: internet)
+const LAN_SLOTS = [[-6, 6], [4, 12], [13, 10], [-11, 12], [17, 4], [-2, 17], [10, 18], [20, 14]];
+const WAN_SLOTS = [[-7, -3], [-6, 8], [1, -8], [-10, 3], [-3, 12], [7, -8]];
+const streams = new Map(); // app:session -> obj
+const sphereGeo = new THREE.SphereGeometry(.1, 10, 8);
+const haloGeo = new THREE.SphereGeometry(.24, 10, 8);
+let lastState = null;
+
+const lanHub = () => has(topo.lan_attach) ? topo.lan_attach : has(topo.gateway) ? topo.gateway : null;
+function freeSlot(scope) {
+  const used = new Set([...streams.values()].filter(s => s.scope === scope).map(s => s.slot));
+  let i = 0; while (used.has(i)) i++; return i;
+}
+function slotPos(scope, i) {
+  const slots = scope === 'wan' ? WAN_SLOTS : LAN_SLOTS;
+  const hub = scope === 'wan' ? (has(topo.internet) ? topo.internet : lanHub()) : lanHub();
+  const base = hub ? nodes[hub].position.clone() : new THREE.Vector3();
+  const off = i < slots.length ? slots[i] : (scope === 'wan' ? [-12 - (i - slots.length) * 3, -4 + (i - slots.length) * 4] : [-4 + (i - slots.length) * 4, 22]);
+  return base.add(new THREE.Vector3(off[0], 0, off[1]));
+}
+
+function measuredHTML(s) {
+  const c = glLive?.containers.find(c => c.name.toLowerCase() === s.app);
+  if (!c || c.host_net || c.tx_bps == null) return '';
+  const n = (lastState?.streams || []).filter(x => x.app === s.app && !x.paused).length;
+  return `<div class="dv">measured <b>${fmtRate(c.tx_bps)}</b> ${n > 1 ? `(${s.app} container, ${n} streams)` : `from the ${s.app} container`}</div>`;
+}
+function deviceHTML(ip) {
+  const h = fbxHost(ip);
+  const v = !h && (fbxLive?.vpn?.conns || []).find(c => c.local_ip === ip);
+  if (v) return `<b>${esc(v.user)}</b> · ${esc(ip)}<br><span style="color:#ffd166">VPN</span> (${esc(v.vpn || '')}) from ${esc(v.src_ip || '?')}`;
+  if (!h) return esc(ip);
+  const w = h.conn === 'wifi' ? `<br><i class="dot ${sigClass(h.signal)}" style="width:6px;height:6px;box-shadow:none"></i> ${esc(connText(h))}${h.phy_down_mbps ? `, ${h.phy_down_mbps.toFixed(0)} Mb/s link` : ''}` : h.conn === 'ethernet' ? ' · Ethernet' : '';
+  return `<b>${esc(h.name || ip)}</b> · ${esc(ip)}${w}`;
+}
+function cardHTML(s) {
+  const mbps = (s.bitrate / 1e6).toFixed(1);
+  const tc = s.play_method === 'Transcode';
+  const poster = s.poster ? `<img class="pst" src="${esc(s.poster)}" alt="" onerror="this.remove()">` : '';
+  return `${poster}<div class="cb"><div class="t"><span class="app ${esc(s.app)}">${s.app === 'plex' ? 'PLEX' : 'JELLYFIN'}</span> ${esc(s.title)}</div>
+    <div class="m">${esc(s.user)} · ${esc(s.device)} · ${esc(s.client)}</div>
+    <div class="r"><b>${mbps}</b>Mbps <span class="badge ${tc ? 'tc' : ''}">${tc ? 'Transcode' : esc(s.play_method.replace('Play', ' Play'))}</span>
+      <span>${esc(s.resolution)} ${esc(s.video_codec)}</span></div>
+    <div class="r" style="margin-top:3px">${s.paused ? 'Paused' : 'Playing'}</div><div class="dv">${deviceHTML(s.remote_ip)}</div>${measuredHTML(s)}
+    <div class="bar"><i style="width:${(s.progress * 100).toFixed(1)}%"></i></div></div>`;
+}
+
+// ---------------------------------------------------------------- free-space placement for stream clients
+// Look at where everything currently is on screen (labels, cards, panels, 3D models) and pick the spot near `hubId`
+// where a card of size w x h (plus its device under it) covers the least.
+let placedRects = [];   // spots reserved earlier in the same update pass (their cards are not drawn yet)
+function screenXY(v3) {
+  const v = v3.clone().project(camera), r = renderer.domElement.getBoundingClientRect();
+  return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height };
+}
+function projRect(obj) {
+  const b = new THREE.Box3().setFromObject(obj); if (b.isEmpty()) return null;
+  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+  for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) {
+    const p = screenXY(new THREE.Vector3(x, y, z)); x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+  }
+  return { x0, x1, y0, y1 };
+}
+const overlap = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
+function findSpot(hubId, labelY, w, h, skip) {
+  if (!has(hubId)) return null;
+  camera.updateMatrixWorld(); scene.updateMatrixWorld(true); labelRenderer.render(scene, camera);   // label positions must be current
+  const obs = [...document.querySelectorAll('.node-label:not(.guest), .wifi-label:not(.streaming), .card, .stag, .dtag, .dlrow, .port-label, .vol-label, .vol-cap, .link-label')]
+    .filter(e => !skip?.el || e !== skip.el).map(e => e.getBoundingClientRect()).filter(r => r.width && r.height)
+    .map(r => ({ x0: r.left - 4, x1: r.right + 4, y0: r.top - 4, y1: r.bottom + 4, k: 3 }));
+  for (const id of ['left', 'popup', 'foot', 'editor', 'alerts', 'viewbar']) {
+    const e = document.getElementById(id); if (!e || e.hidden) continue;
+    if (id === 'left' && prefs.hudCollapsed) continue;
+    const r = e.getBoundingClientRect(); if (r.width && r.height) obs.push({ x0: r.left - 12, x1: r.right + 12, y0: r.top - 12, y1: r.bottom + 12, k: 12 });
+  }
+  for (const g of [...Object.values(nodes).filter(g => !g.userData.guest), ...[...wifiDevs.values()].filter(x => x !== skip).map(x => x.g), ...[...vpnDevs.values()].map(x => x.g), ...[...streams.values()].map(o => o.dev), ...(docker ? [...docker.cubes.values()].map(d => d.g) : [])]) {
+    const r = projRect(g); if (r) obs.push({ ...r, k: 2 });
+  }
+  for (const r of placedRects) obs.push({ ...r, k: 8 });
+  const vw = innerWidth, vh = innerHeight, hub = nodes[hubId].position, hp = screenXY(hub);
+  let best = null, bestCost = Infinity, bestRect = null;
+  for (let rad = 5; rad <= 44; rad += 1.5) for (let k = 0; k < 36; k++) {
+    const a = k / 36 * Math.PI * 2, p = new THREE.Vector3(hub.x + Math.cos(a) * rad, 0, hub.z + Math.sin(a) * rad);
+    const an = screenXY(p.clone().setY(labelY)), base = screenXY(p);
+    const rect = { x0: an.x - w / 2 - 8, x1: an.x + w / 2 + 8, y0: an.y - h - 8, y1: Math.max(an.y, base.y) + 24 };
+    const area = (rect.x1 - rect.x0) * (rect.y1 - rect.y0);
+    const inside = overlap(rect, { x0: 8, x1: vw - 8, y0: 8, y1: vh - 8 });
+    let cost = (area - inside) * 12 + Math.hypot(an.x - hp.x, an.y - hp.y) * 4;
+    for (const o of obs) cost += overlap(rect, o) * o.k;
+    if (cost < bestCost) { bestCost = cost; best = p; bestRect = rect; }
+  }
+  if (bestRect) placedRects.push(bestRect);
+  return best;
+}
+// move a Wi-Fi device (and its dashed link) out of the grid, or back home
+function moveWifi(w, pos) {
+  w.g.position.copy(pos); w.g.updateMatrixWorld(true);
+  w.to = pos.clone().add(new THREE.Vector3(0, .3, 0));
+  w.line.geometry.dispose();
+  w.line.geometry = new THREE.BufferGeometry().setFromPoints(arc(portOf(fbxId), w.to, 1.5).getPoints(32));
+  w.line.computeLineDistances();
+  const f = gflows.get('#w' + w.h.mac); if (f) { removeFlow(f); gflows.delete('#w' + w.h.mac); }
+}
+
+function addStream(s) {
+  const scope = s.scope === 'wan' ? 'wan' : 'lan';
+  const isVpn = isVpnIp(s.remote_ip), color = isVpn ? C_VPN : scope === 'wan' ? C.wan : C.lan;
+  const wd = scope === 'lan' ? wifiAt(s.remote_ip) : null;
+  const vd = !wd ? vpnAt(s.remote_ip) : null;   // a VPN client: the card goes on its device next to the globe
+  const slot = wd || vd ? -1 : freeSlot(scope);
+  const cardW = s.poster ? 312 : 256, cardH = (s.poster ? 150 : 125) + (wd || vd ? 45 : 15);
+  const spotHub = wd ? fbxId : scope === 'wan' ? (has(topo.internet) ? topo.internet : lanHub()) : lanHub();
+  let dev;
+  if (wd) {
+    // isolate the playing device: lift it out of the Wi-Fi grid to the emptiest spot near the Freebox
+    const labelY = wd.g.userData.labelY * wd.g.scale.y + .9;
+    if (!(wd.streamKey && streams.has(wd.streamKey))) {
+      const spot = findSpot(spotHub, labelY, cardW, cardH, wd);
+      if (spot) moveWifi(wd, spot);
+      wd.streamKey = s.key;
+    }
+    dev = new THREE.Group(); dev.position.copy(wd.g.position); dev.userData.labelY = labelY;
+  }
+  else if (vd) {
+    dev = new THREE.Group(); dev.position.copy(vd.g.position); dev.userData.labelY = vd.g.userData.labelY * vd.g.scale.y + .9;
+    vd.streamKey = s.key;
+  }
+  else {
+    dev = models[clientKind(s)](new THREE.Color(color).multiplyScalar(.55));
+    dev.position.copy(findSpot(spotHub, 2.9, cardW, cardH) || slotPos(scope, slot));
+    dev.rotation.y = Math.PI / 4;   // screens face the default camera
+    dev.add(tile(3.2, 3.2));
+  }
+  // the card starts collapsed behind a small "Plex" / "Jellyfin" tag; the tag toggles it
+  const wrap = document.createElement('div'), el = document.createElement('div'), tag = document.createElement('button');
+  wrap.className = 'sw'; tag.type = 'button'; wrap.append(el, tag);
+  tag.onclick = e => { e.stopPropagation(); const k = obj.s.key; if (expandedStreams.has(k)) expandedStreams.delete(k); else expandedStreams.add(k); applyExpand(obj); };
+  const card = new CSS2DObject(wrap); card.position.y = dev.userData.labelY; card.center.set(.5, 1);
+  dev.add(card); scene.add(dev);
+  const cPort = wd ? wd.to.clone() : vd ? vd.to.clone() : dev.position.clone().add(new THREE.Vector3(0, .15, 0));
+
+  // where the client hangs off, and the route the stream takes through the drawn cables
+  const hub = scope === 'wan' ? (has(topo.internet) ? topo.internet : lanHub()) : lanHub();
+  const origin = has(topo.media_servers[s.app]) ? topo.media_servers[s.app] : null;
+  let hops = origin && hub ? route(origin, hub) : null;
+  if (!hops) hops = [origin, scope === 'wan' ? topo.gateway : null, hub].filter((id, i, a) => has(id) && a.indexOf(id) === i);
+  const access = hub && !wd && !vd ? cable(arc(portOf(hub), cPort, 1.0), C.cable, .045, .8) : null;
+  if (wd && has(fbxId) && hops[hops.length - 1] !== fbxId) { const r = origin && route(origin, fbxId); if (r) hops = r; }
+  if (vd) {   // through the tunnel: media server -> Freebox -> Internet -> VPN client
+    hops = (origin && has(fbxId) && route(origin, fbxId)) || [origin, fbxId].filter(has);
+    if (has(topo.internet)) hops.push(topo.internet);
+  }
+  const pts = hops.map(portOf); pts.push(cPort);
+  const path = new THREE.CurvePath();
+  if (pts.length < 2) pts.unshift(cPort.clone().add(new THREE.Vector3(0, 3, 0)));
+  const streamLift = isVpn ? 2.55 : 1.6;
+  for (let i = 0; i < pts.length - 1; i++) path.add(arc(pts[i], pts[i + 1], i === pts.length - 2 ? (wd || vd ? 1.55 : 1.1) : streamLift));
+  const glow = cable(path, color, .11, .12);
+  glow.material = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .12, depthWrite: false });
+
+  const MAX = 160;
+  const core = new THREE.InstancedMesh(sphereGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color(color).lerp(new THREE.Color(0xffffff), .35) }), MAX);
+  const halo = new THREE.InstancedMesh(haloGeo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .25, depthWrite: false, blending: THREE.AdditiveBlending }), MAX);
+  core.frustumCulled = halo.frustumCulled = false;
+  scene.add(core, halo);
+
+  const obj = { s, scope, vpn: isVpn, slot, wd, vd, dev, el, wrap, tag, card, access, glow, path, len: path.getLength(), core, halo, t: 0 };
+  streams.set(s.key, obj);
+  updateStream(obj, s);
+}
+
+// particle speed (units/s) and density (particles per unit of cable) for a given traffic; shared by streams and containers.
+// Above 1 Mb/s: 5 + 0.25 per Mb/s; below it both fade with the square root, so a few kb/s crawl instead of racing.
+const trafficSpeed = mbps => 5 * Math.sqrt(Math.min(1, mbps)) + Math.min(mbps, 60) * .25;
+const trafficDensity = mbps => .9 * Math.sqrt(Math.min(1, mbps)) + Math.min(mbps, 60) * .15;
+const FLOW_MAX = 160;
+function setFlowRate(f, mbps) { f.count = Math.max(3, Math.min(FLOW_MAX, Math.round(f.len * trafficDensity(mbps)))); f.speed = trafficSpeed(mbps); }
+const expandedStreams = new Set();   // stream keys whose card is expanded
+function applyExpand(o) {
+  const s = o.s, open = expandedStreams.has(s.key);
+  o.wrap.classList.toggle('collapsed', !open);
+  o.tag.className = `stag ${s.app} ${o.vpn ? 'vpn' : o.scope}${s.paused ? ' paused' : ''}${open ? ' open' : ''}`;
+  const html = `<span class="sd"></span>${s.paused ? '❚❚' : '▶'} ${s.app === 'plex' ? 'Plex' : 'Jellyfin'} <i>${open ? '▴' : '▾'}</i>`;
+  if (o.tag.innerHTML !== html) o.tag.innerHTML = html;
+  o.tag.title = `${s.title}${s.device ? ` · ${s.device}` : ''} — click to ${open ? 'hide' : 'show'} details`;
+  if (o.vd) o.vd.el.classList.toggle('streaming', open);   // the expanded card already names the VPN device
+}
+function updateStream(o, s) {
+  o.s = s;
+  o.el.className = `card ${o.vpn ? 'vpn' : o.scope}${s.paused ? ' paused' : ''}`;
+  const html = cardHTML(s), img = o.el.querySelector('img.pst');
+  if (img && img.getAttribute('src') === s.poster) { o.el.querySelector('.cb').outerHTML = html.slice(html.indexOf('<div class="cb">')); }
+  else o.el.innerHTML = html;
+  const mbps = s.bitrate / 1e6;
+  o.count = Math.max(12, Math.min(160, Math.round(o.len * trafficDensity(mbps))));
+  o.speed = trafficSpeed(mbps);   // units per second
+  applyExpand(o);
+}
+
+function removeStream(o) {
+  if (!lastState?.streams?.some(x => x.key === o.s.key)) expandedStreams.delete(o.s.key);
+  if (o.wd && o.wd.streamKey === o.s.key && wifiDevs.get(o.wd.h.mac) === o.wd) { moveWifi(o.wd, o.wd.home); o.wd.streamKey = null; }
+  if (o.vd && o.vd.streamKey === o.s.key) { o.vd.el.classList.remove('streaming'); o.vd.streamKey = null; }
+  for (const m of [o.access, o.glow, o.core, o.halo, o.dev]) if (m) { disposeTree(m); scene.remove(m); }
+  streams.delete(o.s.key);
+}
+
+function applyState(st) {
+  const seen = new Set();
+  placedRects = [];
+  for (const s of st.streams) {
+    s.key = `${s.app}:${s.session}`;
+    seen.add(s.key);
+    const o = streams.get(s.key);
+    if (o && (o.scope !== (s.scope === 'wan' ? 'wan' : 'lan') || o.vpn !== isVpnIp(s.remote_ip))) { removeStream(o); addStream(s); }
+    else if (o) updateStream(o, s); else addStream(s);
+  }
+  for (const o of [...streams.values()]) if (!seen.has(o.s.key)) removeStream(o);
+}
+
+// full redraw after a layout change: static part + stream routes
+function rebuild() {
+  clearDocker();
+  buildTopology();
+  for (const o of [...streams.values()]) removeStream(o);
+  for (const f of gflows.values()) removeFlow(f);
+  gflows.clear(); clearWifi(); clearVpn(); wifiSig = ''; vpnSig = '';
+  for (const lab of portLabels.values()) { lab.element.remove(); scene.remove(lab); } portLabels.clear();
+  for (const o of [...wifiGroup.children]) { disposeTree(o); wifiGroup.remove(o); }
+  for (const o of [...scene.children]) if (o.isLine && o.material?.isLineDashedMaterial) { o.geometry.dispose(); scene.remove(o); }
+  syncWifi();
+  if (lastState) applyState(lastState);
+  updateLive();
+  syncZones();
+}
+
+// ---------------------------------------------------------------- floor zones
+function addZonePad(title, pts, fillCol, borderCol, pad = 2.6) {
+  if (!pts.length) return;
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (const p of pts) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z); }
+  x0 -= pad; x1 += pad; z0 -= pad; z1 += pad;
+  const w = Math.max(4, x1 - x0), d = Math.max(4, z1 - z0), r = Math.min(1.4, w / 4, d / 4);
+  const sh = new THREE.Shape();
+  sh.moveTo(-w / 2 + r, -d / 2); sh.lineTo(w / 2 - r, -d / 2); sh.quadraticCurveTo(w / 2, -d / 2, w / 2, -d / 2 + r);
+  sh.lineTo(w / 2, d / 2 - r); sh.quadraticCurveTo(w / 2, d / 2, w / 2 - r, d / 2);
+  sh.lineTo(-w / 2 + r, d / 2); sh.quadraticCurveTo(-w / 2, d / 2, -w / 2, d / 2 - r);
+  sh.lineTo(-w / 2, -d / 2 + r); sh.quadraticCurveTo(-w / 2, -d / 2, -w / 2 + r, -d / 2);
+  const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+  const fill = new THREE.Mesh(new THREE.ShapeGeometry(sh), new THREE.MeshBasicMaterial({ color: fillCol, transparent: true, opacity: .055, depthWrite: false }));
+  fill.rotation.x = Math.PI / 2; fill.position.set(cx, .012, cz); fill.userData.noPick = true; zoneGroup.add(fill);
+  const bpts = sh.getPoints(24).map(p => new THREE.Vector3(p.x + cx, .022, p.y + cz));
+  const line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(bpts), new THREE.LineBasicMaterial({ color: borderCol, transparent: true, opacity: .28 }));
+  line.userData.noPick = true; zoneGroup.add(line);
+  const lab = label(esc(title), 'zone-label', 0);
+  lab.center.set(.5, .5); lab.position.set(x0 + .6, .06, z1 - .45);
+  const xm = (x0 + x1) / 2, zm = (z0 + z1) / 2, i = .45;   // candidate spots: inside each corner and edge middle
+  lab.userData.cands = [[x0 + i, z1 - i], [x1 - i, z1 - i], [x0 + i, z0 + i], [x1 - i, z0 + i], [xm, z1 - i], [xm, z0 + i], [x0 + i, zm], [x1 - i, zm]]
+    .map(([x, z]) => new THREE.Vector3(x, .06, z));
+  lab.position.copy(lab.userData.cands[0]);
+  zoneGroup.add(lab); zoneLabels.push(lab);
+}
+const zoneLabels = [];
+let zoneLabelTimer = null;
+function scheduleZoneLabels() { clearTimeout(zoneLabelTimer); zoneLabelTimer = setTimeout(placeZoneLabels, 90); }
+// put each zone title where it hides the fewest labels, devices and panels
+function placeZoneLabels() {
+  declutterDocker();
+  if (!zoneLabels.length) return;
+  camera.updateMatrixWorld();
+  const obs = [...document.querySelectorAll('.node-label, .wifi-label, .wifi-summary, .port-label, .vol-label, .vol-cap, .card, .dlrow, .link-label')]
+    .map(e => e.getBoundingClientRect()).filter(r => r.width && r.height).map(r => ({ x0: r.left - 3, x1: r.right + 3, y0: r.top - 3, y1: r.bottom + 3 }));
+  for (const id of ['left', 'popup', 'bottombar', 'alerts', 'editor']) {
+    const e = document.getElementById(id); if (!e || e.hidden || (id === 'left' && prefs.hudCollapsed)) continue;
+    const r = e.getBoundingClientRect(); if (r.width && r.height) obs.push({ x0: r.left, x1: r.right, y0: r.top, y1: r.bottom });
+  }
+  for (const g of [...Object.values(nodes), ...[...wifiDevs.values()].map(w => w.g), ...[...vpnDevs.values()].map(v => v.g), ...(docker ? [...docker.cubes.values()].map(d => d.g) : [])]) { const r = projRect(g); if (r) obs.push(r); }
+  for (const lab of zoneLabels) {
+    const w = lab.element.offsetWidth, h = lab.element.offsetHeight; if (!w) continue;
+    let best = null, bestCost = Infinity;
+    lab.userData.cands.forEach((p, k) => {
+      const c = screenXY(p), r = { x0: c.x - w / 2 - 4, x1: c.x + w / 2 + 4, y0: c.y - h / 2 - 3, y1: c.y + h / 2 + 3 };
+      let cost = k * 2;   // small preference for the first spots
+      for (const o of obs) cost += overlap(r, o);
+      if (r.x0 < 0 || r.y0 < 0 || r.x1 > innerWidth || r.y1 > innerHeight) cost += 1e5;
+      if (cost < bestCost) { bestCost = cost; best = [p, r]; }
+    });
+    lab.position.copy(best[0]); obs.push(best[1]);   // later zone titles avoid this one too
+  }
+}
+function syncZones() {
+  for (const o of [...zoneGroup.children]) { disposeTree(o); zoneGroup.remove(o); }
+  zoneLabels.length = 0;
+  if (!prefs.showZones || !topo) return;
+  const wanPts = [];
+  if (has(topo.internet)) wanPts.push(nodes[topo.internet].position);
+  for (const v of vpnDevs.values()) wanPts.push(v.g.position);
+  if (wanPts.length) addZonePad(vpnDevs.size ? 'WAN · VPN' : 'Internet', wanPts, 0x3d95f0, 0x3d95f0, 3.0);
+  const corePts = [];
+  for (const n of topo.nodes) {
+    if (hostOf(n) || n.id === topo.internet || !nodes[n.id]) continue;
+    const b = new THREE.Box3().setFromObject(nodes[n.id]);
+    if (!b.isEmpty()) { corePts.push(new THREE.Vector3(b.min.x, 0, b.min.z), new THREE.Vector3(b.max.x, 0, b.max.z)); }
+    else corePts.push(nodes[n.id].position);
+  }
+  if (corePts.length >= 2) addZonePad('Core LAN', corePts, 0x5fd4c0, 0x4f6880, 1.8);
+  const wfPts = [...wifiDevs.values()].map(w => w.g.position);
+  if (wifiSummaryObj) wfPts.push(wifiSummaryObj.position);
+  if (wfPts.length >= 2) addZonePad('Wi-Fi', wfPts, 0x3fcf8e, 0x3fcf8e, 1.8);
+  if (docker) addZonePad('Docker', [...[...docker.cubes.values()].map(d => d.g.position), docker.pill.position], 0x2496ed, 0x2496ed, 1.4);
+  scheduleZoneLabels();
+}
+
+// ---------------------------------------------------------------- Wi-Fi devices around the Freebox
+const wifiGroup = new THREE.Group(); scene.add(wifiGroup);
+const wifiDevs = new Map();   // mac -> {g, h, el, line}
+let wifiSig = '', wifiSummaryObj = null, wifiSummaryLine = null;
+const wifiActiveAt = new Map(), WIFI_LINGER = 60000;   // mac -> last time it streamed or moved >= 50 kb/s
+const SIGCOL = { ok: 0x3fcf8e, warn: 0xe8b23a, bad: 0xef5b5b, '': 0x7d8796 };
+function iotModel() {
+  const g = new THREE.Group();
+  const puck = new THREE.Mesh(new THREE.CylinderGeometry(.45, .5, .35, 24), mat(C.body2)); puck.position.y = .2; puck.castShadow = true; g.add(puck);
+  const top = new THREE.Mesh(new THREE.CircleGeometry(.3, 24), new THREE.MeshBasicMaterial({ color: 0x00c9a0 }));
+  top.rotation.x = -Math.PI / 2; top.position.y = .38; g.add(top);
+  g.userData.screen = top; g.userData.port = new THREE.Vector3(0, .3, 0); g.userData.labelY = 1.1;
+  return g;
+}
+function wifiModel(type) {
+  const k = /tablet|smartphone|phone|watch/.test(type) ? 'phone' : /laptop|workstation|computer/.test(type) ? 'laptop' : /tv|television|multimedia|player/.test(type) ? 'tv' : null;
+  const g = k ? models[k](new THREE.Color(0x00c9a0).multiplyScalar(.35)) : iotModel();
+  if (k) g.scale.setScalar(k === 'phone' ? .8 : .55);
+  if (k) g.rotation.y = Math.PI / 4;
+  return g;
+}
+function wifiLabelHTML(h) {
+  const act = h.down_bps + h.up_bps;
+  return `<b>${esc(h.name || h.mac)}</b><span class="wd">${esc(h.ips[0] || '')} · ${esc(BAND[h.band] || h.band || '')} ${h.signal} dBm${h.phy_down_mbps ? ` · ${h.phy_down_mbps.toFixed(0)} Mb/s link` : ''}${act >= 1e3 ? `<br>↓${fmtRate(h.down_bps)} ↑${fmtRate(h.up_bps)}` : ''}${(d => d ? `<br>DNS ${kfmt(d.q)} queries / 24 h${d.b ? ` · ${d.b} blocked since ${sinceTxt()}` : ''}` : '')(dnsOf(h))}</span>`;
+}
+function clearWifi() {
+  for (const w of wifiDevs.values()) { disposeTree(w.g); wifiGroup.remove(w.g); scene.remove(w.line); w.line.geometry.dispose(); const f = gflows.get('#w' + w.h.mac); if (f) { removeFlow(f); gflows.delete('#w' + w.h.mac); } }
+  wifiDevs.clear();
+  if (wifiSummaryObj) { wifiSummaryObj.element.remove(); wifiGroup.remove(wifiSummaryObj); wifiSummaryObj = null; }
+  if (wifiSummaryLine) { scene.remove(wifiSummaryLine); wifiSummaryLine.geometry.dispose(); wifiSummaryLine = null; }
+}
+const wifiEffectiveMode = total => prefs.wifiMode === 'all' || (prefs.wifiMode === 'auto' && total <= 6) ? 'all' : 'active';
+// place visible Wi-Fi clients on compact concentric semicircle arcs around the gateway, facing away from the rest of the network
+function buildWifi(list, idleCount = 0) {
+  clearWifi();
+  const hub = fbxId && nodes[fbxId];
+  if (!hub || (!list.length && !idleCount)) { syncZones(); return; }
+  const others = Object.entries(nodes).filter(([id, g]) => id !== fbxId && !g.userData.guest).map(([, g]) => g.position);
+  const totalSlots = list.length + (idleCount > 0 ? 1 : 0);
+  const ringSlots = (baseAngle, n) => {
+    const pts = [];
+    let rem = n, ring = 0;
+    while (rem > 0) {
+      const r = 6.2 + ring * 3.5;
+      const cap = Math.max(4, Math.floor((r * 2.1) / 3.5));
+      const cnt = Math.min(rem, cap);
+      const step = cnt > 1 ? Math.min(2.1 / (cnt - 1), 3.6 / r) : 0;
+      for (let i = 0; i < cnt; i++) {
+        const a = baseAngle + (i - (cnt - 1) / 2) * step;
+        pts.push(new THREE.Vector3(hub.position.x + Math.cos(a) * r, 0, hub.position.z + Math.sin(a) * r));
+      }
+      rem -= cnt; ring++;
+    }
+    return pts;
+  };
+  let best = null, bestAngle = 0, bestScore = -1;
+  for (let k = 0; k < 36; k++) {
+    const a = k * Math.PI / 18, ps = ringSlots(a, Math.max(list.length, 3));
+    const score = Math.min(99, ...ps.flatMap(p => others.map(o => Math.hypot(p.x - o.x, p.z - o.z))));
+    if (score > bestScore + .01) { bestScore = score; best = ps; bestAngle = a; }
+  }
+  const slotPts = ringSlots(bestAngle, list.length);
+  list.forEach((h, i) => {
+    const g = wifiModel(h.type);
+    g.position.copy(slotPts[i]);
+    const lab = label(wifiLabelHTML(h), 'wifi-label', g.userData.labelY * g.scale.y + .2); g.add(lab);
+    lab.position.y = (g.userData.labelY + .2);
+    g.userData.wifiMac = h.mac;
+    wifiGroup.add(g);
+    const from = portOf(fbxId), to = g.position.clone().add(new THREE.Vector3(0, .3, 0));
+    const pts = arc(from, to, 1.5).getPoints(32);
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
+      new THREE.LineDashedMaterial({ color: SIGCOL[sigClass(h.signal)], dashSize: .25, gapSize: .2, transparent: true, opacity: .55 }));
+    line.computeLineDistances(); scene.add(line);
+    wifiDevs.set(h.mac, { g, h, el: lab.element, line, to, home: g.position.clone(), streamKey: null });
+  });
+  if (idleCount > 0) {
+    const sumR = list.length ? 9.8 : 4.8;
+    const sp = new THREE.Vector3(hub.position.x + Math.cos(bestAngle) * sumR, 0, hub.position.z + Math.sin(bestAngle) * sumR);
+    const btn = document.createElement('button');
+    btn.className = 'wifi-summary';
+    btn.type = 'button';
+    btn.textContent = `+${idleCount} idle Wi-Fi`;
+    btn.title = 'Click to show all Wi-Fi devices';
+    btn.onclick = e => { e.stopPropagation(); prefs.wifiMode = 'all'; savePrefs(); applyPrefsUI(); syncWifi(); };
+    wifiSummaryObj = new CSS2DObject(btn);
+    wifiSummaryObj.position.copy(sp).setY(.6);
+    wifiSummaryObj.center.set(.5, .5);
+    wifiGroup.add(wifiSummaryObj);
+    const pts = arc(portOf(fbxId), sp.clone().setY(.3), 1.1).getPoints(24);
+    wifiSummaryLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
+      new THREE.LineDashedMaterial({ color: 0x3fcf8e, dashSize: .2, gapSize: .25, transparent: true, opacity: .35 }));
+    wifiSummaryLine.computeLineDistances(); scene.add(wifiSummaryLine);
+  }
+  wifiGroup.updateMatrixWorld(true);
+  syncZones();
+}
+// called on every poll: rebuild when the set of visible devices changes, otherwise refresh labels, colours and traffic
+function syncWifi() {
+  const all = fbxId ? (fbxLive?.hosts || []).filter(h => h.conn === 'wifi').sort((a, b) => a.name.localeCompare(b.name)) : [];
+  const streamingIps = new Set([...streams.values()].map(o => o.s.remote_ip));
+  for (const s of lastState?.streams || []) if (s.remote_ip) streamingIps.add(s.remote_ip);
+  const mode = wifiEffectiveMode(all.length);
+  const now = Date.now();
+  for (const h of all) if (h.ips.some(ip => streamingIps.has(ip)) || (h.down_bps + h.up_bps) >= 50e3) wifiActiveAt.set(h.mac, now);
+  const list = mode === 'all' ? all : all.filter(h => now - (wifiActiveAt.get(h.mac) || 0) < WIFI_LINGER);
+  const idleCount = Math.max(0, all.length - list.length);
+  const wb = document.getElementById('vb-wifi');
+  if (wb) {
+    wb.hidden = !all.length;
+    wb.textContent = mode === 'active' ? `Wi-Fi ${list.length}/${all.length}` : `Wi-Fi All (${all.length})`;
+    wb.classList.toggle('on', mode === 'all');
+  }
+  const sig = fbxId + '|' + mode + '|' + idleCount + '|' + list.map(h => h.mac).sort().join(',');
+  if (sig !== wifiSig) { wifiSig = sig; buildWifi(list, idleCount); for (const o of [...streams.values()]) removeStream(o); if (lastState) applyState(lastState); }
+  for (const h of list) {
+    const w = wifiDevs.get(h.mac); if (!w) continue;
+    w.h = h;
+    if (!w.el.classList.contains('hover')) w.el.innerHTML = wifiLabelHTML(h);
+    w.el.classList.toggle('streaming', h.ips.some(ip => streamingIps.has(ip)));
+    w.el.classList.toggle('active', h.down_bps + h.up_bps >= 100e3);
+    w.line.material.color.setHex(SIGCOL[sigClass(h.signal)]);
+    const mbps = (h.down_bps + h.up_bps) / 1e6, down = h.down_bps >= h.up_bps, key = '#w' + h.mac;
+    if (w.g.userData.screen) w.g.userData.screen.material.color.set(0x00c9a0).multiplyScalar(mbps > .02 ? .9 : .3);
+    let f = gflows.get(key);
+    if (f && (mbps < .02 || f.out !== down)) { removeFlow(f); gflows.delete(key); f = null; }
+    if (mbps < .02) continue;
+    if (!f) {
+      const a = portOf(fbxId);
+      f = makeFlow(new THREE.CurvePath(), 0x00c9a0); f.path.add(down ? arc(a, w.to, 1.5) : arc(w.to, a, 1.5)); f.len = f.path.getLength();
+      f.out = down; gflows.set(key, f);
+    }
+    setFlowRate(f, mbps);
+  }
+}
+// ---------------------------------------------------------------- Freebox VPN server clients
+const vpnDevs = new Map();   // user -> {g, el, line, path}
+let vpnSig = '', vpnLive = null;
+const C_VPN = 0xffd166;
+const ago = t => { const m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60)); return m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.floor(m / 1440)} d ${Math.floor(m % 1440 / 60)} h`; };
+function vpnLabelHTML(c) {
+  return `<b>${esc(c.user)}</b><span class="wd">VPN ${esc(c.local_ip || '')} · ${esc(c.vpn || '')} · from ${esc(c.src_ip || '?')}<br>connected ${ago(c.since)} · ↓${fmtBytes(c.down_bytes)} ↑${fmtBytes(c.up_bytes)}${c.down_bps + c.up_bps >= 1e3 ? `<br>now ↓${fmtRate(c.down_bps)} ↑${fmtRate(c.up_bps)}` : ''}${(d => d ? `<br>DNS ${kfmt(d.q)} queries / 24 h` : '')(dnsOf({ ips: [c.local_ip], addrs: [] }))}</span>`;
+}
+function clearVpn() {
+  for (const [u, v] of vpnDevs) { disposeTree(v.g); wifiGroup.remove(v.g); scene.remove(v.line); v.line.geometry.dispose(); const f = gflows.get('#vpn' + u); if (f) { removeFlow(f); gflows.delete('#vpn' + u); } }
+  vpnDevs.clear();
+}
+function buildVpn(list) {
+  clearVpn();
+  const hub = topo.internet && nodes[topo.internet], gw = fbxId && nodes[fbxId];
+  if (!hub || !gw || !list.length) return;
+  const others = [...Object.values(nodes), ...wifiGroup.children].filter(g => g !== hub).map(g => g.position);
+  const SP = 4, cells = a => {
+    const dir = new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), perp = new THREE.Vector3(-dir.z, 0, dir.x);
+    return list.map((_, i) => hub.position.clone().addScaledVector(dir, 9).addScaledVector(perp, (i - (list.length - 1) / 2) * SP));
+  };
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion); right.y = 0; right.normalize();
+  const away = hub.position.clone().sub(gw.position); away.y = 0; away.normalize();
+  let best = null, bestScore = -1e9;
+  for (let k = 0; k < 36; k++) {
+    const a = k * Math.PI / 18, dir = new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), ps = cells(a);
+    const clear = Math.min(12, ...ps.flatMap(p => others.map(o => Math.hypot(p.x - o.x, p.z - o.z))));
+    const score = clear + 8 * Math.abs(dir.dot(right)) + 4 * dir.dot(away);
+    if (score > bestScore) { bestScore = score; best = ps; }
+  }
+  list.forEach((c, i) => {
+    const g = wifiModel(/iphone|phone|android|pixel/i.test(c.user) ? 'smartphone' : /ipad|tablet/i.test(c.user) ? 'tablet' : /mac|book|laptop|pc/i.test(c.user) ? 'laptop' : '');
+    g.position.copy(best[i]); g.userData.wifiMac = 'vpn:' + c.user;
+    const lab = label(vpnLabelHTML(c), 'wifi-label vpn', g.userData.labelY + .2); g.add(lab); lab.position.y = g.userData.labelY + .2;
+    wifiGroup.add(g);
+    const to = g.position.clone().add(new THREE.Vector3(0, .3, 0)), net = portOf(topo.internet);
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(arc(net, to, 1.5).getPoints(32)),
+      new THREE.LineDashedMaterial({ color: C_VPN, dashSize: .3, gapSize: .2, transparent: true, opacity: .7 }));
+    line.computeLineDistances(); scene.add(line);
+    vpnDevs.set(c.user, { g, el: lab.element, line, to, c, streamKey: null });
+  });
+  wifiGroup.updateMatrixWorld(true);
+  syncZones();
+}
+function syncVpn() {
+  const v = fbxLive?.vpn; vpnLive = v || null;
+  const list = (v?.conns || []).filter(c => c.auth).sort((a, b) => a.user.localeCompare(b.user));
+  const sig = fbxId + '|' + topo.internet + '|' + list.map(c => c.user).join(',');
+  if (sig !== vpnSig) {   // streams of VPN clients hang off the VPN device: re-place them on the new devices
+    vpnSig = sig;
+    for (const o of [...streams.values()]) if (o.vd) removeStream(o);
+    buildVpn(list);
+    if (lastState) applyState(lastState);
+  }
+  for (const c of list) {
+    const d = vpnDevs.get(c.user); if (!d) continue;
+    d.c = c;
+    if (!d.el.classList.contains('hover')) d.el.innerHTML = vpnLabelHTML(c);
+    // the tunnel crosses the Internet: Freebox <-> globe <-> client
+    const mbps = (c.down_bps + c.up_bps) / 1e6, down = c.down_bps >= c.up_bps, key = '#vpn' + c.user;
+    let f = gflows.get(key);
+    if (f && (mbps < .02 || f.out !== down)) { removeFlow(f); gflows.delete(key); f = null; }
+    if (mbps < .02) continue;
+    if (!f) {
+      const pts = [portOf(fbxId), portOf(topo.internet), d.to]; if (!down) pts.reverse();
+      f = makeFlow(new THREE.CurvePath(), C_VPN); f.path.add(arc(pts[0], pts[1], 2.65)); f.path.add(arc(pts[1], pts[2], 1.55));
+      f.len = f.path.getLength(); f.out = down; gflows.set(key, f);
+    }
+    setFlowRate(f, mbps);
+  }
+}
+// a VPN address: a live connection's IP or one of the VPN users' reserved IPs
+const isVpnIp = ip => !!ip && !!fbxLive?.vpn && (fbxLive.vpn.conns.some(c => c.local_ip === ip) || fbxLive.vpn.users.some(u => u.ip === ip));
+const vpnAt = ip => { if (!ip) return null; for (const v of vpnDevs.values()) if (v.c.local_ip === ip) return v; return null; };
+const wifiAt = ip => { for (const w of wifiDevs.values()) if (w.h.ips.includes(ip)) return w; return null; };
+
+// ---------------------------------------------------------------- Proxmox live data
+const gflows = new Map();   // guest node id -> particle flow between guest and its host
+function makeFlow(path, color) {
+  const MAX = FLOW_MAX;
+  const core = new THREE.InstancedMesh(sphereGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color(color).lerp(new THREE.Color(0xffffff), .35) }), MAX);
+  const halo = new THREE.InstancedMesh(haloGeo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .25, depthWrite: false, blending: THREE.AdditiveBlending }), MAX);
+  core.frustumCulled = halo.frustumCulled = false; core.count = halo.count = 0;
+  scene.add(core, halo);
+  return { path, len: path.getLength(), core, halo, t: 0, count: 0, speed: 1, s: { paused: 0 } };
+}
+function removeFlow(f) { scene.remove(f.core, f.halo); f.core.dispose(); f.halo.dispose(); }
+
+function syncProxmox(st) {
+  const px = st?.proxmox, auto = [];
+  const gid = resolveGlances(st);
+  if (gid !== glId) { glId = gid; autoSig = '#'; }
+  fbxLive = st?.freebox?.up ? st.freebox : null;
+  trLive = st?.transmission?.up ? st.transmission : null;
+  adgLive = st?.adguard?.up ? st.adguard : null;
+  dlLive = st?.downloads || null;
+  trId = trLive ? (topo.nodes.find(n => (n.sub || '').split(/[\s·,]+/).includes(trLive.ip))?.id ?? glId) : null;
+  document.getElementById('lg-tr').hidden = !st?.transmission;
+  document.getElementById('lg-tun').hidden = !st?.glances?.tunnel;
+  document.getElementById('lg-vpn').hidden = !st?.freebox?.vpn?.conns?.length;
+  const fid = st?.freebox && has(topo.gateway) ? topo.gateway : null;
+  if (fid !== fbxId) { fbxId = fid; autoSig = '#'; }
+  pveLive = {}; hostLive = {};
+  if (px?.up) {
+    const hvs = topo.nodes.filter(n => n.kind === 'hypervisor' && !hostOf(n));
+    for (const pn of px.nodes || []) {
+      const hv = hvs.find(h => h.pve_node && h.pve_node.toLowerCase() === pn.node.toLowerCase())
+        || (hvs.length === 1 && (px.nodes || []).length === 1 && !hvs[0].pve_node ? hvs[0] : null);
+      if (!hv) continue;
+      hostLive[hv.id] = pn;
+      const mine = topo.nodes.filter(n => n.host === hv.id);
+      for (const g of (px.guests || []).filter(g => g.node === pn.node)) {
+        const m = mine.find(n => n.vmid === g.vmid) || mine.find(n => !n.vmid && n.name.toLowerCase() === (g.name || '').toLowerCase());
+        if (m) { pveLive[m.id] = g; continue; }
+        const id = `pve-${g.id.replace('/', '-')}`;
+        auto.push({ id, kind: g.type === 'qemu' ? 'vm' : 'lxc', name: g.name || `${g.type} ${g.vmid}`, sub: '', host: hv.id, vmid: g.vmid, x: 0, z: 0, auto: true });
+        pveLive[id] = g;
+      }
+    }
+  }
+  autoNodes = auto;
+  const sig = auto.map(a => a.id + '@' + a.host).join();
+  if (sig !== autoSig) { autoSig = sig; rebuild(); } else updateLive();
+}
+
+function setDim(group, dim) {
+  if (group.userData.dim === dim) return;
+  group.userData.dim = dim;
+  group.traverse(o => {
+    if (!o.material || o.isCSS2DObject) return;
+    const m = o.material;
+    if (m.userData.op === undefined) m.userData = { op: m.opacity, tr: m.transparent };
+    m.transparent = dim || m.userData.tr; m.opacity = dim ? .3 : m.userData.op; m.needsUpdate = true;
+  });
+}
+
+// particles on the cable between `id` and `other` (or its first cable), towards the dominant direction
+function rateFlow(key, id, other, outBps, inBps) {
+  const link = id && outBps != null && topo.links.find(l => (l.a === id || l.b === id) && (!other || l.a === other || l.b === other));
+  const mbps = link ? (outBps + inBps) / 1e6 : 0, out = outBps >= inBps;
+  let f = gflows.get(key);
+  if (f && (mbps < .05 || f.out !== out || f.link !== link)) { removeFlow(f); gflows.delete(key); f = null; }
+  if (mbps < .05 || !has(link.a) || !has(link.b)) return;
+  if (!f) {
+    const a = portOf(id), b = portOf(link.a === id ? link.b : link.a);
+    f = makeFlow(new THREE.CurvePath(), 0x00c9a0); f.path.add(out ? arc(a, b, 1.25) : arc(b, a, 1.25)); f.len = f.path.getLength();
+    f.out = out; f.link = link; gflows.set(key, f);
+  }
+  setFlowRate(f, mbps);
+}
+const portLabels = new Map();   // link -> CSS2D label
+function syncPorts() {
+  const used = new Set();
+  for (const p of (fbxId && fbxLive?.ports) || []) {
+    if (p.link !== 'up') continue;
+    // which drawn cable leaves the Freebox towards the devices seen on this port?
+    const ips = new Set((fbxLive.hosts || []).filter(h => p.macs.includes(h.mac)).flatMap(h => h.ips));
+    const votes = {};
+    for (const n of topo.nodes) {
+      if (n.id === fbxId || !(n.sub || '').split(/[\s·,]+/).some(x => ips.has(x))) continue;
+      const hop = route(fbxId, n.id)?.[1]; if (hop) votes[hop] = (votes[hop] || 0) + 1;
+    }
+    const next = Object.keys(votes).sort((a, b) => votes[b] - votes[a])[0];
+    const link = next && topo.links.find(l => (l.a === fbxId && l.b === next) || (l.b === fbxId && l.a === next));
+    if (!link) continue;
+    rateFlow('#port' + p.id, fbxId, next, p.tx_bps, p.rx_bps);
+    used.add(link);
+    let lab = portLabels.get(link);
+    if (!lab) {
+      lab = label('', 'port-label', 0); lab.center.set(.5, .5);
+      lab.position.copy(arc(portOf(fbxId), portOf(next), 1.2).getPoint(.22)).add(new THREE.Vector3(0, .6, 0));
+      scene.add(lab); portLabels.set(link, lab);
+    }
+    lab.element.innerHTML = `port ${p.id} · ${spd(+p.speed)} · ↓${fmtRate(p.tx_bps)} ↑${fmtRate(p.rx_bps)}`;
+  }
+  for (const [l, lab] of linkLabelEls) lab.visible = !used.has(l);
+  for (const [l, lab] of [...portLabels]) if (!used.has(l)) { lab.element.remove(); scene.remove(lab); portLabels.delete(l); }
+}
+// torrent traffic: purple particles from the NAS to the Internet along the drawn cables (towards the dominant direction)
+// remote access: the Pangolin tunnel container's traffic (NAS <-> VPS), drawn NAS -> Internet
+function syncTunnel() {
+  const t = glLive?.tunnel?.running ? glLive.tunnel : null, mbps = t ? (t.rx_bps + t.tx_bps) / 1e6 : 0, out = t && t.tx_bps >= t.rx_bps;
+  const hops = t && glId && has(topo.internet) ? route(glId, topo.internet) : null, sig = hops ? hops.join('>') : '';
+  let f = gflows.get('#tunnel');
+  if (f && (mbps < .05 || f.out !== out || f.sig !== sig)) { removeFlow(f); gflows.delete('#tunnel'); f = null; }
+  if (mbps < .05 || !hops || hops.length < 2) return;
+  if (!f) {
+    const pts = (out ? hops : [...hops].reverse()).map(portOf);
+    f = makeFlow(new THREE.CurvePath(), 0xff6fae);
+    for (let i = 0; i < pts.length - 1; i++) f.path.add(arc(pts[i], pts[i + 1], 2.3));
+    f.len = f.path.getLength(); f.out = out; f.sig = sig; gflows.set('#tunnel', f);
+  }
+  setFlowRate(f, mbps);
+}
+function syncTorrent() {
+  const t = trLive, mbps = t ? (t.dl_bps + t.ul_bps) / 1e6 : 0, out = t && t.ul_bps >= t.dl_bps;
+  const hops = t && trId && has(topo.internet) ? route(trId, topo.internet) : null;
+  const sig = hops ? hops.join('>') : '';
+  let f = gflows.get('#torrent');
+  if (f && (mbps < .05 || f.out !== out || f.sig !== sig)) { removeFlow(f); gflows.delete('#torrent'); f = null; }
+  if (mbps < .05 || !hops || hops.length < 2) return;
+  if (!f) {
+    const pts = (out ? hops : [...hops].reverse()).map(portOf);
+    f = makeFlow(new THREE.CurvePath(), 0xb46cf0);
+    for (let i = 0; i < pts.length - 1; i++) f.path.add(arc(pts[i], pts[i + 1], 1.95));
+    f.len = f.path.getLength(); f.out = out; f.sig = sig; gflows.set('#torrent', f);
+  }
+  setFlowRate(f, mbps);
+}
+let dlAnchor = null, dlAnchorNode = null;
+let storageGrp = null, storageSig = '';
+function orientAttachments() {
+  const fwd = new THREE.Vector3(); camera.getWorldDirection(fwd); fwd.y = 0;
+  if (fwd.lengthSq() < 1e-6) return;
+  fwd.normalize();
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion); right.y = 0;
+  if (right.lengthSq() > 1e-6) right.normalize();
+  if (storageGrp && glId && nodes[glId]) {
+    storageGrp.position.copy(nodes[glId].position).addScaledVector(fwd, -3.1); storageGrp.position.y = 0;
+    storageGrp.rotation.y = Math.atan2(-fwd.x, -fwd.z);
+  }
+  if (dlAnchor && dlAnchorNode && nodes[dlAnchorNode]) {
+    dlAnchor.position.copy(nodes[dlAnchorNode].position).addScaledVector(right, 3.3); dlAnchor.position.y = 2.2;
+  }
+}
+function syncDownloads() {
+  const ds = dlLive?.items || [], id = trId || glId;
+  if (dlAnchor && (!ds.length || dlAnchorNode !== id || dlAnchor.parent !== topoGroup)) { dlAnchor.element.remove(); dlAnchor.parent?.remove(dlAnchor); dlAnchor = null; }
+  if (!ds.length || !has(id)) return;
+  if (!dlAnchor) {
+    dlAnchor = label('', 'dlrow', 0); dlAnchor.center.set(0, .5);
+    topoGroup.add(dlAnchor); dlAnchorNode = id;
+    orientAttachments();
+  }
+  const html = ds.slice(0, 3).map(downloadCardHTML).join('') + (ds.length > 3 ? `<div class="dlc" style="width:auto;align-items:center">+${ds.length - 3} more</div>` : '');
+  if (dlAnchor.element.innerHTML !== html) dlAnchor.element.innerHTML = html;
+}
+const SHOW_STORAGE_BARS = false;   // 3D disk-space bars behind the NAS (usage stays in the NAS card)
+function syncStorage() {
+  const vols = (SHOW_STORAGE_BARS && glId && nodes[glId] && glLive?.storage?.volumes) || [];
+  const sig = glId + '|' + vols.map(v => v.name).join(',');
+  if (storageGrp && (sig !== storageSig || storageGrp.parent !== topoGroup)) { disposeTree(storageGrp); storageGrp.parent?.remove(storageGrp); storageGrp = null; }
+  if (!vols.length) return;
+  const H = 2.2, W = .55, GAP = 1.35;
+  if (!storageGrp) {
+    storageSig = sig; storageGrp = new THREE.Group();
+    const x0 = -((vols.length - 1) * GAP) / 2;
+    vols.forEach((v, i) => {
+      const x = x0 + i * GAP;
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(W, H, W), new THREE.MeshStandardMaterial({ color: 0x9fb3c8, transparent: true, opacity: .12, depthWrite: false }));
+      glass.position.set(x, H / 2 + .02, 0); edges(glass, 0x6b7a8f); glass.userData.noPick = true; storageGrp.add(glass);
+      const fill = new THREE.Mesh(new THREE.BoxGeometry(W * .82, 1, W * .82), new THREE.MeshBasicMaterial({ color: FILLCOL.ok, transparent: true, opacity: .85 }));
+      fill.userData.noPick = true; storageGrp.add(fill);
+      const lab = label('', 'vol-label', H + .35); lab.position.x = x; lab.center.set(.5, 1); storageGrp.add(lab);
+      fill.userData.x = x; fill.userData.lab = lab.element;
+    });
+    const cap = label(`Storage: ${vols.map(v => esc(v.name.replace(' disk', ''))).join(' · ')}`, 'vol-cap', 0); cap.position.set(0, -.1, .8); cap.center.set(.5, 0); storageGrp.add(cap);
+    topoGroup.add(storageGrp);
+    orientAttachments();
+  }
+  const fills = storageGrp.children.filter(o => o.userData.lab);
+  vols.forEach((v, i) => {
+    const f = fills[i]; if (!f) return;
+    const h = Math.max(.02, H * Math.min(100, v.percent) / 100);
+    f.scale.y = h; f.position.set(f.userData.x, h / 2 + .03, 0);
+    f.material.color.setHex(FILLCOL[fillClass(v.percent)]);
+    f.userData.lab.textContent = `${v.percent.toFixed(0)}%`;
+    f.userData.lab.title = `${v.name}: ${tb(v.used)} / ${tb(v.size)}`;
+  });
+}
+// ---------------------------------------------------------------- Docker containers, shown around the NAS (like Wi-Fi devices) while its panel is open
+const dockerGroup = new THREE.Group(); scene.add(dockerGroup);
+const DK = { up: 0x2496ed, unhealthy: 0xef5b5b, starting: 0xe8b23a, off: 0x5a6272 };
+const DK_CRATE_IDLE = new THREE.Color(0x1d78bf), DK_CRATE_HOT = new THREE.Color(0x9ff0ff);
+// a small Docker-style whale carrying a stack of containers (side view, extruded; turned to face the camera)
+const WHALE_SHAPE = (() => {
+  const sh = new THREE.Shape();
+  sh.moveTo(-.95, .22); sh.lineTo(.78, .22);
+  sh.quadraticCurveTo(1.08, .2, 1.06, -.05);       // head
+  sh.quadraticCurveTo(.98, -.52, .3, -.56);        // chin & belly
+  sh.quadraticCurveTo(-.45, -.58, -.78, -.18);     // belly to tail
+  sh.quadraticCurveTo(-.95, .02, -1.22, .1);       // tail stock
+  sh.quadraticCurveTo(-1.34, .3, -1.18, .44);      // tail fin
+  sh.quadraticCurveTo(-1.05, .3, -.95, .22);
+  return sh;
+})();
+const whaleGeo = new THREE.ExtrudeGeometry(WHALE_SHAPE, { depth: .4, bevelEnabled: true, bevelThickness: .07, bevelSize: .06, bevelSegments: 3, curveSegments: 14 });
+whaleGeo.translate(0, 0, -.2);
+const crateGeo = new THREE.BoxGeometry(.2, .16, .3);
+const ringGeo = new THREE.RingGeometry(.34, .44, 28);
+const CRATES = [[-.62, 0], [-.39, 0], [-.16, 0], [.07, 0], [.3, 0], [-.39, 1], [-.16, 1], [.07, 1], [-.16, 2]];   // 5 / 3 / 1 like the logo
+const WHALE_S = .54, WHALE_Y = .62 * WHALE_S + .12;
+function whaleModel() {
+  const g = new THREE.Group(), inner = new THREE.Group(); inner.scale.setScalar(WHALE_S); inner.position.y = WHALE_Y; g.add(inner);
+  const bodyMat = new THREE.MeshStandardMaterial({ color: DK.up, roughness: .45, metalness: .15, transparent: true });
+  const body = new THREE.Mesh(whaleGeo, bodyMat); body.castShadow = true; inner.add(body);
+  const crateMat = new THREE.MeshStandardMaterial({ color: DK_CRATE_IDLE.clone(), emissive: DK_CRATE_IDLE.clone(), emissiveIntensity: .25, roughness: .5, transparent: true });
+  for (const [x, row] of CRATES) { const c = new THREE.Mesh(crateGeo, crateMat); c.position.set(x, .22 + .09 + row * .185, 0); inner.add(c); }
+  const eye = new THREE.Mesh(sphereGeo, new THREE.MeshBasicMaterial({ color: 0xffffff })); eye.scale.setScalar(.55); eye.position.set(.8, -.02, .27); inner.add(eye);
+  const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0x3fcf8e, transparent: true, opacity: .7, side: THREE.DoubleSide, depthWrite: false }));
+  ring.rotation.x = -Math.PI / 2; ring.position.y = .02; g.add(ring);
+  g.userData.labelY = WHALE_Y + .62 * WHALE_S + .18;
+  return { g, inner, bodyMat, crateMat, ringMat: ring.material };
+}
+let docker = null;          // {sig, grp, cubes: Map name -> {g, inner, bodyMat, crateMat, ringMat, el, line, to, delay, phase}, born, anim, pill}
+let dockerCamBack = null, dockerMoved = false, dockerOpen = false, dockerTagObj = null;
+const dockState = c => /unhealthy/.test(c.status) ? 'unhealthy' : /starting/.test(c.status) ? 'starting' : /running|healthy/.test(c.status) ? 'up' : 'off';
+// host-network containers have no traffic counters of their own; for Plex / Jellyfin, estimate it from the streams they play
+const streamAppOf = c => c.host_net ? ['plex', 'jellyfin'].find(a => c.name.toLowerCase().includes(a)) || null : null;
+function streamEstimate(c) {
+  const app = streamAppOf(c); if (!app) return null;
+  const ss = (lastState?.streams || []).filter(x => x.app === app && !x.paused);
+  return { bps: ss.reduce((a, x) => a + (x.bitrate || 0), 0), n: ss.length };
+}
+function dockerLabelHTML(c) {
+  const st = dockState(c), est = st !== 'off' ? streamEstimate(c) : null;
+  const net = est ? `<br>host network · ${est.n ? `≈ ↑${fmtRate(est.bps)} estimated from ${est.n} stream${est.n > 1 ? 's' : ''}` : 'no stream playing'}`
+    : c.host_net ? ' · host network' : st !== 'off' && ((c.rx_bps || 0) + (c.tx_bps || 0)) >= 1e3 ? `<br>↓${fmtRate(c.rx_bps || 0)} ↑${fmtRate(c.tx_bps || 0)}` : '';
+  const what = st === 'off' ? esc(c.status) : `${c.cpu.toFixed(1)}% CPU · ${fmtBytes(c.mem || 0)}${c.status === 'healthy' ? ' · healthy' : st === 'unhealthy' ? ' · unhealthy' : ''}`;
+  return `<b>${esc(c.name)}</b><span class="wd">${what}${net}${c.uptime ? `<br>up ${esc(c.uptime)}` : ''}${c.image ? `<br>${esc(c.image)}` : ''}</span>`;
+}
+function clearDocker() {
+  if (!docker) return;
+  for (const [k, f] of [...gflows]) if (k.startsWith('#dk')) { removeFlow(f); gflows.delete(k); }
+  const shared = new Set([sphereGeo, whaleGeo, crateGeo, ringGeo]);
+  for (const o of [...dockerGroup.children]) {
+    o.traverse(x => { if (x.isCSS2DObject) x.element.remove(); if (x.geometry && !shared.has(x.geometry)) x.geometry.dispose(); if (x.material) x.material.dispose(); });
+    dockerGroup.remove(o);
+  }
+  if (hoverEl && !hoverEl.isConnected) hoverEl = null;
+  docker = null;
+}
+// concentric arcs around the NAS, on the side where they hide the least (other devices, the NAS label, panels)
+function dockerSlots(center, baseAngle, n) {
+  const pts = []; let rem = n, ring = 0;
+  while (rem > 0) {
+    const r = 4.4 + ring * 2.15, span = 2.6, cap = Math.floor(r * span / 1.9) + 1, cnt = Math.min(rem, cap);
+    const step = cnt > 1 ? Math.min(span / (cnt - 1), 1.9 / r) : 0;
+    for (let i = 0; i < cnt; i++) { const a = baseAngle + (i - (cnt - 1) / 2) * step; pts.push({ p: new THREE.Vector3(center.x + Math.cos(a) * r, 0, center.z + Math.sin(a) * r), ring }); }
+    rem -= cnt; ring++;
+  }
+  return pts;
+}
+function buildDocker() {
+  clearDocker();
+  const nas = nodes[glId], cs = [...glLive.containers].sort((a, b) => a.name.localeCompare(b.name)), n = cs.length;
+  const others = Object.entries(nodes).filter(([id, g]) => id !== glId && !g.userData.guest).map(([, g]) => g.position)
+    .concat([...wifiDevs.values()].map(w => w.g.position), [...vpnDevs.values()].map(v => v.g.position));
+  if (storageGrp) others.push(storageGrp.position);
+  if (dlAnchor) others.push(dlAnchor.position.clone().setY(0));
+  for (const l of topo.links) if (has(l.a) && has(l.b)) {   // keep off the cables too
+    const a = nodes[l.a].position, b = nodes[l.b].position;
+    for (let i = 1; i < 8; i++) others.push(a.clone().lerp(b, i / 8).setY(0));
+  }
+  const scr = [];
+  for (const id of ['left', 'popup', 'bottombar', 'alerts']) {
+    const e = document.getElementById(id); if (!e || e.hidden || (id === 'left' && prefs.hudCollapsed)) continue;
+    const r = e.getBoundingClientRect(); if (r.width && r.height) scr.push({ x0: r.left, x1: r.right, y0: r.top, y1: r.bottom });
+  }
+  const hide = [];   // the NAS itself and its label: whales there would be covered
+  const nl = nas.userData.labelEl?.getBoundingClientRect(); if (nl?.width) hide.push({ x0: nl.left - 16, x1: nl.right + 16, y0: nl.top - 16, y1: nl.bottom + 16 });
+  const nr = projRect(nas); if (nr) hide.push({ x0: nr.x0 - 16, x1: nr.x1 + 16, y0: nr.y0 - 16, y1: nr.y1 + 16 });
+  let best = 0, bestCost = Infinity;
+  for (let k = 0; k < 36; k++) {
+    const a = k / 36 * Math.PI * 2, pts = dockerSlots(nas.position, a, n);
+    let cost = 0;
+    for (const { p } of pts) {
+      const d = Math.min(12, ...others.map(o => Math.hypot(p.x - o.x, p.z - o.z)));
+      if (d < 3.4) cost += (3.4 - d) * 40;       // too close to another device or a cable
+      cost -= Math.min(d, 8);
+      const sp = screenXY(p.clone().setY(.6)), inR = r => sp.x > r.x0 && sp.x < r.x1 && sp.y > r.y0 && sp.y < r.y1;
+      if (sp.x < 0 || sp.x > innerWidth || sp.y < 0 || sp.y > innerHeight) cost += 40;
+      else if (hide.some(inR)) cost += 60;
+      else if (scr.some(inR)) cost += 30;
+    }
+    if (cost < bestCost) { bestCost = cost; best = a; }
+  }
+  const grp = new THREE.Group(); dockerGroup.add(grp);
+  const slots = dockerSlots(nas.position, best, n), cubes = new Map(), from = portOf(glId);
+  cs.forEach((c, i) => {
+    const m = whaleModel(); m.g.position.copy(slots[i].p); m.g.userData.dockName = c.name; m.g.scale.setScalar(.001);
+    const lab = label('', 'wifi-label dk', m.g.userData.labelY); m.g.add(lab);
+    grp.add(m.g);
+    const to = slots[i].p.clone().setY(WHALE_Y);
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(arc(from, to, 1.3).getPoints(32)),
+      new THREE.LineDashedMaterial({ color: DK.up, dashSize: .22, gapSize: .2, transparent: true, opacity: .45 }));
+    line.computeLineDistances(); grp.add(line);
+    cubes.set(c.name, { ...m, el: lab.element, line, to, delay: slots[i].ring * 110 + (i % 7) * 25, phase: i * 1.7 });
+  });
+  // summary pill past the outer arc
+  const outer = 4.4 + (slots[n - 1]?.ring || 0) * 2.15 + 1.9;
+  const pill = new CSS2DObject(Object.assign(document.createElement('div'), { className: 'docker-pill' }));
+  pill.position.set(nas.position.x + Math.cos(best) * outer, .5, nas.position.z + Math.sin(best) * outer); pill.center.set(.5, .5); grp.add(pill);
+  grp.updateMatrixWorld(true);
+  docker = { grp, cubes, pill, born: performance.now(), anim: true };
+  orientDocker();
+}
+// whales are drawn side-on: turn them toward the camera
+function orientDocker() {
+  if (!docker) return;
+  const fwd = new THREE.Vector3(); camera.getWorldDirection(fwd); fwd.y = 0; if (fwd.lengthSq() < 1e-6) return; fwd.normalize();
+  const ry = Math.atan2(-fwd.x, -fwd.z);
+  for (const d of docker.cubes.values()) d.inner.rotation.y = ry;
+}
+function updateDocker() {
+  const byName = new Map(glLive.containers.map(c => [c.name, c]));
+  const act = c => (c.rx_bps || 0) + (c.tx_bps || 0) + (streamEstimate(c)?.bps || 0) + c.cpu * 2e5;
+  const cnt = { up: 0, unhealthy: 0, starting: 0, off: 0 };
+  const ranked = glLive.containers.filter(c => dockState(c) !== 'off').sort((a, b) => act(b) - act(a)).map(c => c.name);
+  for (const [name, d] of docker.cubes) {
+    const c = byName.get(name); if (!c) continue;
+    const st = dockState(c); cnt[st]++;
+    d.bodyMat.color.setHex(DK[st]); d.bodyMat.opacity = d.crateMat.opacity = st === 'off' ? .45 : 1;
+    const load = st === 'off' ? 0 : Math.min(1, Math.sqrt(c.cpu / 40));   // containers on its back glow with CPU
+    d.crateMat.color.copy(DK_CRATE_IDLE).lerp(DK_CRATE_HOT, load); d.crateMat.emissive.copy(d.crateMat.color); d.crateMat.emissiveIntensity = .2 + load * .6;
+    d.ringMat.color.setHex(st === 'unhealthy' ? 0xef5b5b : st === 'starting' ? 0xe8b23a : st === 'off' ? 0x555c66 : 0x3fcf8e);
+    const html = dockerLabelHTML(c); if (d.el.dataset.h !== html) { d.el.innerHTML = html; d.el.dataset.h = html; }
+    const est = st !== 'off' ? streamEstimate(c) : null, live = st !== 'off' && !c.host_net;
+    const r = live ? c.rx_bps || 0 : 0, t = est ? est.bps : live ? c.tx_bps || 0 : 0;
+    const rank = ranked.indexOf(name), busy = st !== 'off' && (c.cpu >= 1.5 || r + t >= 20e3);
+    d.el.classList.toggle('active', busy || st === 'unhealthy');
+    d.el.classList.toggle('bad', st === 'unhealthy'); d.el.classList.toggle('off', st === 'off');
+    d.prio = st === 'unhealthy' ? -1 : rank < 0 ? 999 : rank;
+    // traffic particles along the dashed line to the NAS
+    const mbps = (r + t) / 1e6, out = t >= r, key = '#dk' + name;
+    let f = gflows.get(key);
+    if (f && (mbps < .02 || f.out !== out)) { removeFlow(f); gflows.delete(key); f = null; }
+    if (mbps < .02) continue;
+    if (!f) {
+      const a = d.to, b = portOf(glId);
+      f = makeFlow(new THREE.CurvePath(), 0x5fb8ff); f.path.add(out ? arc(a, b, 1.3) : arc(b, a, 1.3)); f.len = f.path.getLength(); f.out = out; gflows.set(key, f);
+    }
+    // same scale as the stream particles, so equal traffic looks the same everywhere
+    setFlowRate(f, mbps);
+  }
+  const html = `Docker · ${cnt.up + cnt.unhealthy + cnt.starting} running${cnt.unhealthy ? ` · <span class="bad">${cnt.unhealthy} unhealthy</span>` : ''}${cnt.off ? ` · ${cnt.off} stopped` : ''} <i>· glow = CPU</i>`;
+  if (docker.pill.element.innerHTML !== html) docker.pill.element.innerHTML = html;
+  scheduleZoneLabels();
+}
+// pop-in (staggered by ring) and a gentle bob
+function animateDocker(t) {
+  const now = performance.now(), c1 = 1.70158, c3 = c1 + 1; let busy = false;
+  for (const d of docker.cubes.values()) {
+    if (docker.anim) {
+      const p = Math.min(1, Math.max(0, (now - docker.born - d.delay) / 380)), x = p - 1;
+      d.g.scale.setScalar(Math.max(.001, p >= 1 ? 1 : 1 + c3 * x * x * x + c1 * x * x));
+      if (p < 1) busy = true;
+    }
+    d.inner.position.y = WHALE_Y + Math.sin(t * 1.3 + d.phase) * .045;
+  }
+  docker.anim = busy;
+}
+// named containers: keep tags in priority order (unhealthy, then busiest), hide (until hovered) any that would overlap one already kept
+function declutterDocker() {
+  if (!docker) return;
+  const kept = [];
+  const pr = docker.pill.element.getBoundingClientRect(); if (pr.width) kept.push({ x0: pr.left, x1: pr.right, y0: pr.top, y1: pr.bottom });
+  for (const d of [...docker.cubes.values()].filter(d => d.el.classList.contains('active')).sort((a, b) => a.prio - b.prio)) {
+    const b = d.el.querySelector('b'); if (!b) continue;
+    const r = b.getBoundingClientRect(), rr = { x0: r.left - 2, x1: r.right + 2, y0: r.top - 2, y1: r.bottom + 2 };
+    const clash = !r.width || kept.some(k => overlap(rr, k) > 0);
+    d.el.classList.toggle('clash', clash);
+    if (!clash) kept.push(rr);
+  }
+}
+// shown while the NAS panel is open; the camera flies to it, and back when the panel closes (unless you moved it meanwhile)
+function syncDocker() {
+  const want = !editing && dockerOpen && nodes[glId] && glLive?.containers?.length;
+  if (!want) {
+    if (docker) {
+      clearDocker(); syncZones();
+      const b = dockerCamBack; dockerCamBack = null;
+      if (b && !dockerMoved) flyTo(b.target, b.zoom, b.pos.clone().sub(b.target), () => { orientAttachments(); replaceStreams(); saveCameraPref(); });
+    }
+    return;
+  }
+  const sig = glId + '|' + glLive.containers.map(c => c.name).sort().join(',');
+  if (!docker || docker.sig !== sig) {
+    const first = !docker;
+    if (first) { dockerCamBack = { pos: camera.position.clone(), target: controls.target.clone(), zoom: camera.zoom }; dockerMoved = false; }
+    buildDocker(); docker.sig = sig;
+    if (first) {
+      const box = new THREE.Box3().expandByObject(nodes[glId]);
+      for (const d of docker.cubes.values()) box.expandByPoint(d.g.position).expandByPoint(d.g.position.clone().setY(1.2));
+      box.expandByPoint(docker.pill.position);
+      fitView('box', true, false, box);
+    }
+    syncZones();
+  }
+  updateDocker();
+}
+// "Docker 35 ▾" tag on the NAS: shows / hides the containers (and keeps the NAS card closed while they are shown)
+const DK_ICON = '<svg width="15" height="11" viewBox="0 0 15 11"><g fill="#2496ed"><rect x="1" y="7" width="3" height="3" rx=".4"/><rect x="4.5" y="7" width="3" height="3" rx=".4"/><rect x="8" y="7" width="3" height="3" rx=".4"/><rect x="2.75" y="3.5" width="3" height="3" rx=".4"/><rect x="6.25" y="3.5" width="3" height="3" rx=".4"/><rect x="4.5" y="0" width="3" height="3" rx=".4"/></g><path d="M11.5 9.5 Q13.5 9 14 7.2" stroke="#2496ed" stroke-width="1.2" fill="none"/></svg>';
+function syncDockerTag() {
+  const nas = glId && nodes[glId], cs = glLive?.containers || [];
+  const drop = () => { if (dockerTagObj) { dockerTagObj.element.remove(); dockerTagObj.parent?.remove(dockerTagObj); dockerTagObj = null; } };
+  if (!nas || !cs.length || editing) { drop(); return; }
+  if (!dockerTagObj || dockerTagObj.parent !== nas) {
+    drop();
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'dtag';
+    b.onclick = e => { e.stopPropagation(); toggleDocker(); };
+    dockerTagObj = new CSS2DObject(b); dockerTagObj.center.set(.5, 0); dockerTagObj.position.y = nas.userData.labelY; nas.add(dockerTagObj);
+  }
+  const unh = cs.filter(c => dockState(c) === 'unhealthy').length, run = cs.filter(c => dockState(c) !== 'off').length;
+  const b = dockerTagObj.element;
+  const html = `${DK_ICON}Docker <b>${run}</b>${unh ? ` <em>${unh} unhealthy</em>` : ''} <i>${dockerOpen ? '▴' : '▾'}</i>`;
+  if (b.innerHTML !== html) b.innerHTML = html;
+  b.classList.toggle('on', dockerOpen);
+  b.title = dockerOpen ? 'Hide the Docker containers' : `Show the ${cs.length} Docker containers around the NAS`;
+}
+function toggleDocker(force) {
+  dockerOpen = force ?? !dockerOpen;
+  if (dockerOpen && openList === glId) setOpenList(null);   // containers and the NAS card are never shown together
+  syncDocker(); syncDockerTag();
+}
+
+// container under the pointer (call after pick(), which aims the ray)
+function dockerHit() {
+  if (!docker) return null;
+  for (const h of ray.intersectObjects(docker.grp.children, true)) {
+    if (h.object.isLine) continue;
+    for (let o = h.object; o; o = o.parent) if (o.userData.dockName) return docker.cubes.get(o.userData.dockName);
+  }
+  return null;
+}
+
+function updateLive() {
+  for (const [id, g] of Object.entries(nodes)) {
+    const n = findNode(id); if (!n) continue;
+    g.userData.labelEl.innerHTML = nodeLabelHTML(n);
+  }
+  renderPopup();
+  for (const [id, f] of [...gflows]) if (!id.startsWith('#') && (!pveLive[id] || !nodes[id])) { removeFlow(f); gflows.delete(id); }
+  // measured traffic on a cable: media server NIC (Glances) and the internet line (Freebox)
+  const nic = glId && glLive?.host?.nic;
+  rateFlow('#nic', glId, null, nic?.tx_bps, nic?.rx_bps);
+  const wan = fbxId && fbxLive?.connection;
+  rateFlow('#wan', fbxId, topo.internet, wan?.tx_bps, wan?.rx_bps);
+  // Proxmox host network card (node RRD, 1-minute average) on its cable to the switch
+  for (const n of topo.nodes) if (n.kind === 'hypervisor' && !hostOf(n)) rateFlow('#pve:' + n.id, n.id, null, hostLive[n.id]?.tx_bps, hostLive[n.id]?.rx_bps);
+  syncPorts();
+  syncStorage();
+  syncTorrent();
+  syncTunnel();
+  syncVpn();
+  syncDownloads();
+  syncDocker();
+  syncDockerTag();
+  for (const [id, g] of Object.entries(pveLive)) {
+    const grp = nodes[id], n = findNode(id); if (!grp || !n) continue;
+    const running = g.status === 'running';
+    setDim(grp, !running);
+    const mbps = running ? (g.rx_bps + g.tx_bps) / 1e6 : 0, out = g.tx_bps >= g.rx_bps;
+    let f = gflows.get(id);
+    if (f && (mbps < .01 || f.out !== out)) { removeFlow(f); gflows.delete(id); f = null; }
+    if (mbps < .01 || !hostOf(n) || !nodes[n.host]) continue;
+    if (!f) {
+      const a = portOf(id), b = portOf(n.host);
+      f = makeFlow(new THREE.CurvePath(), 0x00c9a0); f.path.add(out ? arc(a, b, .6) : arc(b, a, .6)); f.len = f.path.getLength(); f.out = out;
+      gflows.set(id, f);
+    }
+    setFlowRate(f, mbps);
+  }
+}
+
+// ---------------------------------------------------------------- status cards (left column)
+const chip = (name, cls, title) => `<span class="chip ${cls === 'ok' ? '' : cls}" title="${esc(title)}"><i class="dot ${cls === 'off' ? '' : cls}"></i>${esc(name)}</span>`;
+// ---------------------------------------------------------------- 24 h sparklines (/api/history, 5-minute averages)
+let histData = null;
+const sparkStore = new Map();   // id -> {lines, x0, x1, fmt}
+async function loadHistory() {
+  try { histData = await (await fetch('/api/history?step=300', { cache: 'no-store' })).json(); if (lastState) { renderStatusCards(lastState); renderPopup(); } } catch (e) { /* keep the last one */ }
+}
+const fmtPct = v => `${v.toFixed(0)}%`, fmtDeg = v => `${v.toFixed(0)}°C`;
+// lines: [{key, color, label}]; opts: {h, fmt, max, fill}
+function spark(id, lines, opts = {}) {
+  const S = histData?.series; if (!S) return '';
+  const data = lines.map(l => ({ ...l, pts: S[l.key] || [] })).filter(l => l.pts.length > 1);
+  if (!data.length) return '';
+  const W = 300, H = opts.h || 30, x1 = histData.now, step = histData.step || 300;
+  // axis = the data we have (at least 1 h, at most 24 h), so a young history isn't squashed into the right edge
+  const first = Math.min(...data.map(l => l.pts[0][0])), x0 = Math.max(x1 - 86400, Math.min(first, x1 - 3600));
+  const span = (x1 - x0) / 3600, spanTxt = span >= 23 ? '24 h' : span >= 1.5 ? `${Math.round(span)} h` : `${Math.round(span * 60)} min`;
+  const peak = Math.max(...data.flatMap(l => l.pts.map(p => p[1])));
+  const ymax = opts.max ?? (peak > 0 ? peak * 1.12 : 1);
+  const X = t => ((t - x0) / (x1 - x0) * W).toFixed(1), Y = v => (H - Math.min(v, ymax) / ymax * (H - 2) - 1).toFixed(1);
+  const path = pts => { let d = '', prev = null; for (const [t, v] of pts) { if (t < x0) continue; d += `${!prev || t - prev > (opts.gap || step * 2.5) ? 'M' : 'L'}${X(t)},${Y(v)}`; prev = t; } return d; };
+  const svg = data.map((l, i) => {
+    const d = path(l.pts);
+    const area = i === 0 && opts.fill !== false ? `<path d="${d}L${X(l.pts[l.pts.length - 1][0])},${H}L${X(Math.max(l.pts[0][0], x0))},${H}Z" fill="${l.color}" opacity=".13" stroke="none"/>` : '';
+    return `${area}<path d="${d}" fill="none" stroke="${l.color}" stroke-width="1.6" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
+  }).join('');
+  sparkStore.set(id, { lines: data, x0, x1, fmt: opts.fmt || fmtRate, H });
+  const legend = data.length > 1 ? data.map(l => `<span class="k" style="background:${l.color}"></span>${esc(l.label)}`).join('') : '';
+  return `<div class="spk"><svg data-spark="${id}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:${H}px">${svg}
+      <line class="xh" x1="0" x2="0" y1="0" y2="${H}" stroke="rgba(255,255,255,.35)" stroke-width="1" vector-effect="non-scaling-stroke" visibility="hidden"/></svg>
+    <div class="cap"><i>${spanTxt}${legend}</i><i>peak ${(opts.fmt || fmtRate)(peak)}</i></div></div>`;
+}
+const chart = (title, id, lines, opts) => { const sp = spark(id, lines, { h: 46, ...opts }); return sp ? `<div class="chart"><div class="ttl">${title}</div>${sp}</div>` : ''; };
+// hover: crosshair + tooltip with the values at that time
+document.addEventListener('pointermove', e => {
+  const svg = e.target.closest?.('svg[data-spark]'), tip = document.getElementById('sparktip');
+  document.querySelectorAll('svg[data-spark] .xh').forEach(l => { if (l.ownerSVGElement !== svg) l.setAttribute('visibility', 'hidden'); });
+  const sp = svg && sparkStore.get(svg.dataset.spark);
+  if (!sp) { tip.hidden = true; return; }
+  const r = svg.getBoundingClientRect(), f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), t = sp.x0 + f * (sp.x1 - sp.x0);
+  const vals = sp.lines.map(l => { let best = null; for (const p of l.pts) if (!best || Math.abs(p[0] - t) < Math.abs(best[0] - t)) best = p; return best && Math.abs(best[0] - t) < 900 ? `<span style="color:${l.color}">●</span> ${sp.lines.length > 1 ? esc(l.label) + ' ' : ''}${sp.fmt(best[1])}` : null; }).filter(Boolean);
+  const xh = svg.querySelector('.xh'); xh.setAttribute('x1', f * 300); xh.setAttribute('x2', f * 300); xh.setAttribute('visibility', 'visible');
+  tip.innerHTML = `<b>${new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</b>${vals.join(' &nbsp; ') || 'no data'}`;
+  tip.hidden = false;
+  tip.style.left = Math.min(innerWidth - tip.offsetWidth - 8, e.clientX + 12) + 'px'; tip.style.top = (e.clientY - 34) + 'px';
+});
+const histBytes = key => (histData?.series?.[key] || []).filter(p => p[0] > histData.now - 86400).reduce((a, p) => a + p[1] * (histData.step || 300) / 8, 0);
+const fmtBytes = b => b >= 1e12 ? `${(b / 1e12).toFixed(2)} TB` : b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >= 1e6 ? `${(b / 1e6).toFixed(0)} MB` : `${(b / 1e3).toFixed(0)} kB`;
+function tunnelLine(t, cls = '') {
+  if (!t) return '';
+  const vol = histBytes('tun_tx') + histBytes('tun_rx');
+  return `<div class="hs ${cls}" title="Pangolin tunnel (${esc(t.name)}) · ${esc(t.status)}${t.uptime ? ' · up ' + esc(t.uptime) : ''}"><span style="color:#ff6fae">Remote access ${t.running ? `↓${fmtRate(t.rx_bps)} ↑${fmtRate(t.tx_bps)}` : ''}</span>${t.running ? '' : ` <span style="color:#e8b23a">${esc(t.status)}</span>`}<span style="color:var(--muted)">${vol >= 1e7 ? ` · ${fmtBytes(vol)}/24 h` : ''}</span></div>`;
+}
+const C_DOWN = '#3d95f0', C_UP = '#00c9a0', C_TR = '#b46cf0', C_CPU = '#00c9a0', C_MEM = '#8b97a8';
+
+function renderNet(st) {
+  const f = st.freebox, el = document.getElementById('net');
+  if (!f?.up || !f.connection) { el.innerHTML = ''; return; }
+  const c = f.connection, pd = Math.min(100, c.rx_bps / c.bw_down * 100), pu = Math.min(100, c.tx_bps / c.bw_up * 100);
+  const wifi = (f.hosts || []).filter(h => h.conn === 'wifi'), weak = wifi.filter(h => h.signal < -75).length;
+  el.innerHTML = `<div class="nl" title="Line ${(c.bw_down / 1e9).toFixed(1)} Gb/s down / ${(c.bw_up / 1e6).toFixed(0)} Mb/s up"><b>Internet</b>
+      <div class="mbar"><i class="dn" style="width:${pd.toFixed(1)}%"></i><i class="up" style="width:${pu.toFixed(1)}%"></i></div><span>↓${fmtRate(c.rx_bps)} ↑${fmtRate(c.tx_bps)}</span></div>
+    ${spark('inet', [{ key: 'inet_down', color: C_DOWN, label: 'down' }, { key: 'inet_up', color: C_UP, label: 'up' }], { h: 17 })}
+    <div class="nl"><b>Wi-Fi</b><div class="one" title="${wifi.length} Wi-Fi devices, ${weak} with a weak signal, ${f.hosts.length} devices online in total">${wifi.length} devices${weak ? ` · <span style="color:#ff8b8e">${weak} weak</span>` : ''} · ${f.hosts.length} online</div></div>
+    ${(f.vpn?.servers || []).some(x => x.state === 'started') ? `<div class="nl"><b>VPN</b><div class="one">${f.vpn.servers.filter(x => x.state === 'started').map(x => esc(x.name === 'wireguard' ? 'WireGuard' : x.name)).join(', ')} · ${f.vpn.conns.length ? `<span style="color:#ffd166">${f.vpn.conns.map(c => esc(c.user)).join(', ')}</span>` : 'nobody connected'}</div></div>` : ''}
+    ${st.adguard?.up ? `<div class="nl"><b>DNS</b><div class="one">${kfmt(st.adguard.queries)}/24 h · <span style="color:#ff8b8e">${(st.adguard.blocked / Math.max(1, st.adguard.queries) * 100).toFixed(1)}% blocked</span>${st.adguard.instances.some(i => !i.up || !i.protection) ? ' · <span style="color:#e8b23a">check AdGuard</span>' : ''}</div></div>` : ''}`;
+}
+function renderStatusCards(st) {
+  renderNet(st);
+  // Proxmox: VMs and LXC containers
+  const px = st.proxmox, pc = $('card-pve');
+  pc.hidden = !px;
+  if (px) {
+    const gs = [...(px.guests || [])].sort((a, b) => (a.status !== 'running') - (b.status !== 'running') || a.vmid - b.vmid);
+    const run = gs.filter(g => g.status === 'running').length, nd = (px.nodes || [])[0];
+    const grp = () => {
+      const on = gs.filter(g => g.status === 'running'), off = gs.filter(g => g.status !== 'running');
+      return `<div class="grp">Running${off.length ? ` <span style="text-transform:none;letter-spacing:0;font-weight:400" title="${esc(off.map(g => g.name || g.vmid).join(', '))}">· ${off.length} stopped (hover)</span>` : ''}</div><div class="chips">${on.map(g => chip(g.name || g.vmid, 'ok', `${g.vmid} · ${g.type === 'qemu' ? 'VM' : 'LXC'} · ${(g.cpu * 100).toFixed(0)}% CPU · ${gb(g.mem)} GB`)).join('')}</div>`
+        ;
+    };
+    pc.innerHTML = px.up ? `<h2><span class="dot ok"></span>Proxmox<small>${esc(nd?.node || '')}</small></h2>
+      ${nd ? `<div class="hs" style="margin-bottom:2px">CPU ${(nd.cpu * 100).toFixed(0)}% · RAM ${gb(nd.mem)}/${gb(nd.maxmem)} GB</div>` : '<div class="hs"></div>'}
+      ${spark('pve', [{ key: 'pve_cpu', color: C_CPU, label: 'CPU' }, { key: 'pve_mem', color: C_MEM, label: 'RAM' }], { h: 18, max: 100, fmt: fmtPct })}
+      <div class="stats"><div><b>${run}</b><span>Running</span></div><div><b>${gs.length - run}</b><span>Stopped</span></div>
+        <div><b>${gs.filter(g => g.type === 'qemu').length}</b><span>VMs</span></div><div><b>${gs.filter(g => g.type === 'lxc').length}</b><span>LXC</span></div></div>
+      ${grp()}`
+      : `<h2><span class="dot bad"></span>Proxmox</h2><div class="hs" style="color:var(--muted)">API unreachable</div>`;
+  }
+  // NAS: Docker containers (Glances)
+  const gl = st.glances, nc = $('card-nas');
+  nc.hidden = !gl;
+  if (gl) {
+    const cs = gl.containers || [], H = gl.host;
+    const state = c => c.status === 'unhealthy' ? 'bad' : /running|healthy|starting/.test(c.status) ? 'ok' : 'off';
+    const order = { bad: 0, ok: 1, off: 2 };
+    const sorted = [...cs].sort((a, b) => order[state(a)] - order[state(b)] || a.name.localeCompare(b.name));
+    const n = k => cs.filter(c => state(c) === k).length;
+    const title = (glId && findNode(glId)?.name) || 'NAS';
+    nc.innerHTML = gl.up ? `<h2><span class="dot ${n('bad') ? 'bad' : 'ok'}"></span>${esc(title)}<small>${n('bad') + n('off') ? '' : '<span style="color:var(--ok,#3fcf8e)">✓ all running</span> · '}${esc(H.hostname)}</small></h2>
+      <div class="hs" style="margin-bottom:2px">CPU ${H.cpu.toFixed(0)}% · RAM ${gb(H.mem_used)}/${gb(H.mem_total)} GB${H.temp != null ? ` · ${H.temp.toFixed(0)}°C` : ''}</div>
+      ${spark('nas', [{ key: 'nas_cpu', color: C_CPU, label: 'CPU' }, { key: 'nas_mem', color: C_MEM, label: 'RAM' }], { h: 18, max: 100, fmt: fmtPct })}
+      <div class="stats"><div><b>${n('ok') + n('bad')}</b><span>Running</span></div><div><b>${cs.filter(c => c.status === 'healthy').length}</b><span>Healthy</span></div>
+        <div><b class="${n('bad') ? 'bad' : ''}">${n('bad')}</b><span>Unhealthy</span></div><div><b>${n('off')}</b><span>Stopped</span></div></div>
+      ${gl.storage?.volumes?.length ? `<div class="grp">Storage</div>${volumeBarsHTML(gl.storage, true)}` : ''}
+      ${st.transmission?.up || gl.tunnel ? `<div class="grp">Internet traffic</div>` : ''}
+      ${st.transmission?.up ? `<div class="hs one-l"><span class="tr">Torrents ↓${fmtRate(st.transmission.dl_bps)} ↑${fmtRate(st.transmission.ul_bps)}</span> <span style="color:var(--muted)">· ${st.transmission.seeding} seeding${st.transmission.downloading ? ` · ${st.transmission.downloading} downloading` : ''}</span></div>
+        ${spark('tr', [{ key: 'tr_ul', color: C_TR, label: 'up' }, { key: 'tr_dl', color: '#e3c8fb', label: 'down' }], { h: 18 })}` : ''}
+      ${tunnelLine(gl.tunnel, 'one-l')}
+      ${st.downloads?.items?.length ? `<div class="grp">Downloading · ${st.downloads.items.length}</div><div class="posters">${
+        st.downloads.items.slice(0, 7).map(d => `<span title="${esc(d.title)}${d.episode ? ' · ' + esc(d.episode) : ''} — ${(d.progress * 100).toFixed(0)}%">${posterImg(d)}</span>`).join('')}</div>` : ''}
+      ${n('bad') + n('off') ? `<div class="grp">Needs attention</div><div class="chips">${
+        sorted.filter(c => state(c) !== 'ok').map(c => chip(c.name, state(c), `${c.status} · ${c.cpu.toFixed(1)}% CPU · ${(c.mem / 1048576).toFixed(0)} MB`)).join('')}</div>`
+: ''}`
+      : `<h2><span class="dot bad"></span>NAS</h2><div class="hs" style="color:var(--muted)">Glances unreachable</div>`;
+  }
+}
+// ---------------------------------------------------------------- alert strip (rules live in the exporter: /api/alerts)
+const sinceTxt2 = t => { const m = Math.round((Date.now() / 1000 - t) / 60); return m < 1 ? 'now' : m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h` : `${Math.floor(m / 1440)} d`; };
+function renderAlerts(st) {
+  const el = $('alerts'), a = st.alerts || [];
+  el.innerHTML = a.length
+    ? a.map((x, i) => `<button class="al ${x.level}" data-i="${i}" title="${x.target ? 'Click for details' : ''}"><span class="ic">${x.level === 'crit' ? '!' : '⚠'}</span>${esc(x.text)}<i>${sinceTxt2(x.since)}</i></button>`).join('')
+    : '<div class="al okall"><b>●</b> All systems normal</div>';
+  el.querySelectorAll('button.al').forEach(b => b.onclick = () => {
+    const t = a[+b.dataset.i]?.target;
+    if (t === 'nas' || t === 'pve') openCard(t); else if (t === 'fbx' && fbxId) setOpenList(fbxId);
+  });
+}
+
+// ---------------------------------------------------------------- new & upcoming media (panel)
+const ini = t => esc((t || '?').replace(/^(the|a|an|le|la|les)\s+/i, '').slice(0, 1).toUpperCase());
+const relDay = t => {
+  const d = new Date(t * 1000), today = new Date(); today.setHours(0, 0, 0, 0);
+  const diff = Math.round((new Date(d).setHours(0, 0, 0, 0) - today) / 86400000);
+  return diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow' : diff === -1 ? 'Yesterday' : d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'short' });
+};
+const agoTxt = t => { const h = (Date.now() / 1000 - t) / 3600; return h < 1 ? `${Math.max(1, Math.round(h * 60))} min ago` : h < 24 ? `${Math.round(h)} h ago` : `${Math.round(h / 24)} d ago`; };
+const newCount = st => (st?.media?.recent || []).filter(x => Date.now() / 1000 - x.added < 86400).length;
+function mediaHTML() {
+  const m = lastState?.media; if (!m) return '<div class="dk">Nothing yet — the list refreshes every 10 minutes.</div>';
+  const recent = m.recent.map(x => `<div class="mi" title="${esc(x.title)}${x.sub ? ' · ' + esc(x.sub) : ''}"><div class="ph">${x.poster ? `<img src="${esc(x.poster)}" alt="" loading="lazy" onerror="this.remove()">` : ''}<span class="ini">${ini(x.title)}</span>${Date.now() / 1000 - x.added < 86400 ? '<span class="new">NEW</span>' : ''}</div>
+      <b>${esc(x.title)}${x.kind === 'movie' && x.year ? ` (${x.year})` : ''}</b><span>${x.kind === 'movie' ? 'Movie' : esc(x.sub || '')}</span><span>${agoTxt(x.added)}</span></div>`).join('');
+  let day = '', up = '';
+  for (const x of m.upcoming) {
+    const d = relDay(x.when); if (d !== day) { day = d; up += `<div class="mday">${esc(d)}</div>`; }
+    const time = x.app === 'sonarr' ? new Date(x.when * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+    up += `<div class="mrow">${x.poster ? `<img src="${esc(x.poster)}" alt="" loading="lazy" onerror="this.outerHTML='<span class=&quot;ini&quot;>${ini(x.title)}</span>'">` : `<span class="ini">${ini(x.title)}</span>`}
+      <div style="min-width:0"><b>${esc(x.title)}${x.app === 'radarr' && x.year ? ` (${x.year})` : ''}<span class="tag" style="display:inline">${x.app === 'radarr' ? 'movie' : 'episode'}</span></b><span>${esc(x.sub || '')}</span></div><em>${time}</em></div>`;
+  }
+  return `<div class="media"><h4>Recently added · ${lastState?.apps?.jellyfin ? 'Jellyfin' : 'Plex'}</h4>${recent ? `<div class="mgrid">${recent}</div>` : '<div class="dk">Nothing recent.</div>'}
+    ${lastState?.downloads ? `<h4>Coming up · next 14 days</h4>${up || '<div class="dk">Nothing scheduled.</div>'}` : ''}</div>`;
+}
+function renderMediaBtn(st) {
+  const n = newCount(st), b = $('media-btn');
+  b.hidden = !st.media; b.innerHTML = n ? `Media<b>${n}</b>` : 'Media'; b.title = n ? `${n} added in the last 24 h · recently added & coming up` : 'Recently added and coming up';
+  b.classList.toggle('on', openList === '#media');
+}
+document.getElementById('media-btn').onclick = () => setOpenList(openList === '#media' ? null : '#media');
+document.getElementById('srv').addEventListener('click', e => { if (e.target.closest('[data-media]')) setOpenList('#media'); });
+
+// clicking a card opens the same details panel as clicking the device in 3D
+const openCard = which => {
+  const id = which === 'nas' ? glId : Object.keys(hostLive)[0];
+  if (id && nodes[id]?.userData.hasPopup) setOpenList(openList === id ? null : id);
+};
+for (const w of ['pve', 'nas']) {
+  const el = document.getElementById('card-' + w);
+  el.onclick = () => openCard(w);
+  el.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openCard(w); } };
+}
+
+// ---------------------------------------------------------------- polling
+let lastOk = 0, pollN = 0;
+async function poll() {
+  try {
+    const st = await (await fetch('/api/state', { cache: 'no-store' })).json();
+    lastOk = Date.now(); lastState = st;
+    document.getElementById('srv').innerHTML = Object.entries(st.apps).map(([app, a]) =>
+      `<div data-media title="Recently added & coming up"><span class="dot ${a.up ? 'ok' : 'bad'}"></span><span class="app ${app}">${app.toUpperCase()}</span>
+        ${a.up ? `${esc(a.name || '')} · v${esc((a.version || '?').split('-')[0].split('.').slice(0, 3).join('.'))}` : 'API unreachable'}</div>`).join('') || '<div>no media server configured</div>';
+    if (!dragging) { syncProxmox(st); syncWifi(); syncVpn(); applyState(st); }
+    renderStatusCards(st);
+    renderAlerts(st); renderMediaBtn(st);
+    if (!editing && !dirty && ++pollN % 5 === 0) {   // pick up layout changes saved from other windows
+      const t = await (await fetch('/api/topology', { cache: 'no-store' })).json();
+      if (t.rev !== topo.rev) { topo = t; topo.media_servers ||= {}; autoSig = '#'; syncProxmox(st); }
+    }
+    const playing = st.streams.filter(s => !s.paused);
+    document.getElementById('s-play').textContent = playing.length;
+    const vpnN = st.streams.filter(s => isVpnIp(s.remote_ip)).length;
+    document.getElementById('s-lan').textContent = st.streams.filter(s => s.scope !== 'wan' && !isVpnIp(s.remote_ip)).length;
+    document.getElementById('s-vpn').textContent = vpnN;
+    document.getElementById('s-wan').textContent = st.streams.filter(s => s.scope === 'wan' && !isVpnIp(s.remote_ip)).length;
+    document.getElementById('s-mbps').textContent = (playing.reduce((a, s) => a + s.bitrate, 0) / 1e6).toFixed(1);
+  } catch (e) {
+    document.getElementById('srv').innerHTML = '<div><span class="dot bad"></span>exporter unreachable</div>';
+  }
+}
+
+// ---------------------------------------------------------------- editor
+const $ = id => document.getElementById(id);
+let editing = false, dirty = false, sel = null /* {type:'node',id} | {type:'link',i} */, connectFrom = undefined, dragging = null;
+const ROLES = ['jellyfin', 'plex', 'gateway', 'internet', 'lan_attach', 'glances'];
+const getRole = r => (r === 'jellyfin' || r === 'plex') ? topo.media_servers[r] : topo[r];
+const setRole = (r, v) => { if (r === 'jellyfin' || r === 'plex') topo.media_servers[r] = v; else topo[r] = v; };
+
+for (const sel_ of [$('ed-new-kind'), $('f-kind')])
+  sel_.innerHTML = Object.entries(KINDS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+
+function setDirty(v = true) { dirty = v; $('ed-dirty').textContent = v ? 'unsaved changes' : ''; $('ed-save').disabled = !v; }
+function msg(text, cls = '') { $('ed-msg').textContent = text; $('ed-msg').className = 'msg ' + cls; }
+function hint(text) { $('ed-hint').textContent = text || 'Click a device or cable to edit it. Drag a device to move it.'; }
+
+function refreshSelection() {
+  for (const m of linkMeshes) m.material.color.set(sel?.type === 'link' && sel.i === m.userData.linkIndex ? 0xf2c14b : C.cable);
+  const nodeSel = editing && sel?.type === 'node' && has(sel.id) && topo.nodes.some(n => n.id === sel.id);
+  const ringSel = editing && sel?.type === 'node' && has(sel.id);
+  selRing.visible = !!ringSel || !!(connectFrom && has(connectFrom));
+  const ringOn = ringSel ? sel.id : connectFrom;
+  if (selRing.visible) { const p = nodes[ringOn].position; selRing.position.set(p.x, p.y + .14, p.z); selRing.scale.setScalar(nodes[ringOn].userData.guest ? .4 : 1); }
+  $('ed-node').hidden = !nodeSel;
+  const autoSel = editing && sel?.type === 'node' && !nodeSel && autoNodes.find(n => n.id === sel.id);
+  $('ed-auto').hidden = !autoSel;
+  if (autoSel) $('a-info').textContent = `${autoSel.name} (VMID ${autoSel.vmid}) appears automatically. It is not saved in your layout.`;
+  $('ed-link').hidden = !(editing && sel?.type === 'link' && topo.links[sel.i]);
+  if (nodeSel) {
+    const n = topo.nodes.find(n => n.id === sel.id);
+    if (document.activeElement !== $('f-name')) $('f-name').value = n.name;
+    if (document.activeElement !== $('f-sub')) $('f-sub').value = n.sub;
+    $('f-kind').value = n.kind;
+    $('f-rot-wrap').hidden = !!hostOf(n) || n.kind === 'globe';
+    $('f-rot').value = String(((n.rot || 0) % 360 + 360) % 360);
+    const hostsAvail = topo.nodes.filter(h => h.id !== n.id && !hostOf(h) && (h.kind === 'hypervisor' || h.id === n.host));
+    $('f-host').innerHTML = '<option value="">— nothing (physical device)</option>' + hostsAvail.map(h => `<option value="${esc(h.id)}">${esc(h.name || h.id)}</option>`).join('');
+    $('f-host').value = hostOf(n) || '';
+    $('f-pve-wrap').hidden = n.kind !== 'hypervisor'; $('f-vmid-wrap').hidden = n.kind !== 'lxc' && n.kind !== 'vm';
+    if (document.activeElement !== $('f-pve')) $('f-pve').value = n.pve_node || '';
+    if (document.activeElement !== $('f-vmid')) $('f-vmid').value = n.vmid ?? '';
+    $('f-host').disabled = topo.nodes.some(g => g.host === n.id);   // a host cannot itself be a guest
+    for (const cb of document.querySelectorAll('[data-role]')) cb.checked = getRole(cb.dataset.role) === n.id;
+  }
+  if (editing && sel?.type === 'link' && topo.links[sel.i]) {
+    const l = topo.links[sel.i], nm = id => topo.nodes.find(n => n.id === id)?.name || id;
+    $('l-ends').textContent = `${nm(l.a)} ↔ ${nm(l.b)}`;
+    if (document.activeElement !== $('l-label')) $('l-label').value = l.label || '';
+  }
+}
+function select(s) { sel = s; refreshSelection(); }
+
+$('edit-btn').onclick = () => {
+  if (editing && dirty && !confirm('Discard unsaved layout changes?')) return;
+  if (editing && dirty) { discard(); }
+  editing = !editing;
+  $('editor').hidden = !editing; $('edit-btn').classList.toggle('on', editing);
+  $('edit-btn').textContent = editing ? 'Done' : 'Edit';
+  document.body.classList.toggle('editing', editing);
+  connectFrom = undefined; $('ed-connect').classList.remove('on'); hint(); msg(''); setOpenList(null);
+  select(null);
+};
+
+$('ed-add').onclick = () => {
+  const kind = $('ed-new-kind').value;
+  let id; do id = `${kind}-${Math.random().toString(36).slice(2, 6)}`; while (topo.nodes.some(n => n.id === id));
+  const c = controls.target;
+  const n = { id, kind, name: KINDS[kind], sub: '', x: Math.round(c.x + 3 + Math.random() * 4), z: Math.round(c.z + 3 + Math.random() * 4) };
+  const hv = (kind === 'lxc' || kind === 'vm') && (topo.nodes.find(h => h.id === sel?.id && h.kind === 'hypervisor') || topo.nodes.find(h => h.kind === 'hypervisor' && !hostOf(h)));
+  if (hv) n.host = hv.id;
+  topo.nodes.push(n); setDirty(); rebuild(); select({ type: 'node', id });
+  hint('Drag the new device into place, then use “Connect two devices”.');
+  $('f-name').focus(); $('f-name').select();
+};
+
+$('ed-connect').onclick = () => {
+  connectFrom = connectFrom === undefined ? null : undefined;
+  $('ed-connect').classList.toggle('on', connectFrom !== undefined);
+  hint(connectFrom !== undefined ? 'Click the first device…' : '');
+  select(null);
+};
+
+function autoArrange() {
+  const phys = topo.nodes.filter(n => !hostOf(n));
+  if (phys.length < 2) return;
+  const byId = new Map(phys.map(n => [n.id, n]));
+  const adj = new Map(phys.map(n => [n.id, []]));
+  for (const l of topo.links) {
+    if (byId.has(l.a) && byId.has(l.b)) { adj.get(l.a).push(l.b); adj.get(l.b).push(l.a); }
+  }
+  const tier = new Map(), q = [];
+  if (topo.internet && byId.has(topo.internet)) { tier.set(topo.internet, 0); q.push(topo.internet); }
+  if (topo.gateway && byId.has(topo.gateway) && !tier.has(topo.gateway)) {
+    tier.set(topo.gateway, tier.size ? 1 : 0); q.push(topo.gateway);
+  }
+  if (!q.length) {
+    const root = [...phys].sort((a, b) => adj.get(b.id).length - adj.get(a.id).length)[0];
+    tier.set(root.id, 0); q.push(root.id);
+  }
+  while (q.length) {
+    const id = q.shift(), t = tier.get(id);
+    for (const nx of adj.get(id) || []) if (!tier.has(nx)) { tier.set(nx, t + 1); q.push(nx); }
+  }
+  const maxT = Math.max(0, ...tier.values());
+  for (const n of phys) if (!tier.has(n.id)) tier.set(n.id, maxT + 1);
+  const cols = new Map();
+  for (const n of phys) { const t = tier.get(n.id); (cols.get(t) || cols.set(t, []).get(t)).push(n); }
+  const footprint = n => {
+    if (n.kind === 'hypervisor') {
+      const ng = allNodes().filter(k => k.host === n.id).length;
+      const c = Math.min(5, Math.max(1, Math.ceil(Math.sqrt(ng)))), r = Math.max(1, Math.ceil(ng / c));
+      return { w: Math.max(4.4, c * 1.6 + 1) + 1.4, d: Math.max(3.2, r * 1.6 + 1) + 1.4 };
+    }
+    return n.kind === 'globe' ? { w: 5.5, d: 5.5 } : n.kind === 'server' ? { w: 4.5, d: 4.5 } : { w: 3.8, d: 3.8 };
+  };
+  const order = [...cols.keys()].sort((a, b) => a - b);
+  let x = -11, prevHalf = 0;
+  for (let ti = 0; ti < order.length; ti++) {
+    const group = cols.get(order[ti]).sort((a, b) => (a.kind === 'switch' ? -1 : 0) - (b.kind === 'switch' ? -1 : 0) || a.name.localeCompare(b.name));
+    const maxW = Math.max(...group.map(n => footprint(n).w));
+    if (ti > 0) x += Math.max(8, prevHalf + maxW / 2 + 3.6);
+    prevHalf = maxW / 2;
+    const heights = group.map(n => footprint(n).d);
+    const totalD = heights.reduce((a, h) => a + h, 0) + Math.max(0, group.length - 1) * 3.4;
+    let z = -totalD / 2 - ti * 1.2;
+    group.forEach((n, i) => {
+      n.x = Math.round(x * 2) / 2;
+      n.z = Math.round((z + heights[i] / 2) * 2) / 2;
+      z += heights[i] + 3.4;
+    });
+  }
+  setDirty(); rebuild(); fitView('core', true);
+  hint('Auto-arranged in tiers. Drag to fine-tune, then click Save.');
+}
+$('ed-arrange').onclick = autoArrange;
+
+function setSelectedRot(deg) {
+  const n = topo.nodes.find(n => n.id === sel?.id); if (!n || hostOf(n) || n.kind === 'globe') return;
+  const r = ((deg % 360) + 360) % 360;
+  if (r) n.rot = r; else delete n.rot;
+  $('f-rot').value = String(r);
+  setDirty(); rebuild();
+}
+$('f-rot').onchange = () => setSelectedRot(+$('f-rot').value);
+$('f-rot90').onclick = () => { const n = topo.nodes.find(n => n.id === sel?.id); if (n) setSelectedRot((n.rot || 0) + 90); };
+
+$('f-name').oninput = $('f-sub').oninput = () => {
+  const n = topo.nodes.find(n => n.id === sel?.id); if (!n) return;
+  n.name = $('f-name').value; n.sub = $('f-sub').value;
+  nodes[n.id].userData.labelEl.innerHTML = nodeLabelHTML(n); setDirty();
+};
+$('f-kind').onchange = () => {
+  const n = topo.nodes.find(n => n.id === sel?.id); if (!n) return;
+  if (n.name === KINDS[n.kind]) n.name = KINDS[$('f-kind').value];
+  n.kind = $('f-kind').value; setDirty(); rebuild();
+};
+$('f-pve').oninput = () => { const n = topo.nodes.find(n => n.id === sel?.id); if (!n) return; n.pve_node = $('f-pve').value.trim() || undefined; setDirty(); };
+$('f-vmid').oninput = () => { const n = topo.nodes.find(n => n.id === sel?.id); if (!n) return; const v = $('f-vmid').value.trim(); n.vmid = /^\d+$/.test(v) ? +v : undefined; setDirty(); };
+$('f-pve').onchange = $('f-vmid').onchange = () => { autoSig = '#'; if (lastState) syncProxmox(lastState); };
+$('a-pin').onclick = () => {
+  const a = autoNodes.find(n => n.id === sel?.id); if (!a) return;
+  const { auto, ...n } = a; n.id = `${n.kind}-${n.vmid}`; topo.nodes.push(n);
+  setDirty(); autoSig = '#'; syncProxmox(lastState); select({ type: 'node', id: n.id });
+};
+$('f-host').onchange = () => {
+  const n = topo.nodes.find(n => n.id === sel?.id); if (!n) return;
+  const p = nodes[n.id].position;
+  if ($('f-host').value) {
+    n.host = $('f-host').value;
+    if (n.kind !== 'vm' && n.kind !== 'lxc') { if (n.name === KINDS[n.kind]) n.name = KINDS.lxc; n.kind = 'lxc'; }   // only containers/VMs fit in the tray
+  }
+  else { delete n.host; n.x = Math.round(p.x) + 3; n.z = Math.round(p.z) + 3; }
+  setDirty(); rebuild();
+};
+for (const cb of document.querySelectorAll('[data-role]')) cb.onchange = () => {
+  if (!sel?.id) return;
+  setRole(cb.dataset.role, cb.checked ? sel.id : null); setDirty();
+  if (cb.dataset.role === 'glances') { autoSig = '#'; syncProxmox(lastState); } else rebuild();
+};
+function deleteSelection() {
+  if (sel?.type === 'node') {
+    const gone = topo.nodes.find(n => n.id === sel.id);
+    topo.nodes.filter(n => n.host === sel.id).forEach((n, i) => { delete n.host; n.x = gone.x + 4 + i * 2.5; n.z = gone.z + 3; });
+    topo.nodes = topo.nodes.filter(n => n.id !== sel.id);
+    topo.links = topo.links.filter(l => l.a !== sel.id && l.b !== sel.id);
+    for (const r of ROLES) if (getRole(r) === sel.id) setRole(r, null);
+  } else if (sel?.type === 'link') topo.links.splice(sel.i, 1);
+  else return;
+  sel = null; setDirty(); rebuild();
+}
+$('f-del').onclick = $('l-del').onclick = deleteSelection;
+$('l-label').oninput = () => { if (sel?.type !== 'link') return; topo.links[sel.i].label = $('l-label').value; setDirty(); };
+$('l-label').onchange = () => rebuild();
+
+async function discard() { await loadTopology(); setDirty(false); sel = null; rebuild(); msg('Changes discarded.'); }
+$('ed-discard').onclick = () => { if (!dirty || confirm('Discard unsaved layout changes?')) discard(); };
+$('ed-save').onclick = async () => {
+  msg('Saving…');
+  try {
+    const r = await fetch('/api/topology', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...topo, base_rev: topo.rev }) });
+    const j = await r.json();
+    if (r.status === 409) { msg('Someone saved the layout from another window meanwhile. Use “Discard changes” to load the latest, then redo your edits.', 'err'); return; }
+    if (!r.ok) throw new Error(j.error || r.status);
+    topo = j.topology; setDirty(false); rebuild(); msg('Saved.', 'ok');
+  } catch (e) { msg('Save failed: ' + e.message, 'err'); }
+};
+addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+addEventListener('keydown', e => {
+  if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (editing) {
+    if (e.key === 'Delete' || e.key === 'Backspace') { deleteSelection(); return; }
+    if (e.key === 'Escape') { connectFrom = undefined; $('ed-connect').classList.remove('on'); hint(); select(null); return; }
+    if (k === 'r' && sel?.type === 'node') { const n = topo.nodes.find(x => x.id === sel.id); if (n) setSelectedRot((n.rot || 0) + 90); return; }
+  }
+  if (k === 'h') toggleHud();
+  else if (k === 'l') cycleLabels();
+  else if (k === 'z') toggleZones();
+  else if (e.key === '1') fitView('core', true);
+  else if (e.key === '2') fitView('all', true);
+  else if (e.key === '0') fitView('all', true, true);
+  else if (e.key === 'Escape' && (openList || dockerOpen)) { if (dockerOpen) toggleDocker(false); if (openList) setOpenList(null); }
+});
+
+// picking & dragging in the 3D scene
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+function pick(e) {
+  const r = renderer.domElement.getBoundingClientRect();
+  ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  for (const h of ray.intersectObjects(topoGroup.children, true)) {
+    if (h.object.userData.noPick || h.object.parent?.userData.noPick) continue;   // click through the glass tray
+    for (let o = h.object; o; o = o.parent) {
+      if (o.userData.nodeId) return { type: 'node', id: o.userData.nodeId };
+      if (o.userData.linkIndex !== undefined) return { type: 'link', i: o.userData.linkIndex };
+    }
+  }
+  return null;
+}
+function groundPoint() { const p = new THREE.Vector3(); return ray.ray.intersectPlane(ground, p) ? p : null; }
+
+renderer.domElement.addEventListener('pointerdown', e => {
+  if (!editing || e.button !== 0) return;
+  const hit = pick(e);
+  if (connectFrom !== undefined) {
+    if (hit?.type !== 'node') return;
+    if (connectFrom === null) { connectFrom = hit.id; hint('…now click the device to connect it to.'); refreshSelection(); return; }
+    if (hit.id !== connectFrom && !topo.links.some(l => (l.a === connectFrom && l.b === hit.id) || (l.b === connectFrom && l.a === hit.id))) {
+      topo.links.push({ a: connectFrom, b: hit.id, label: '' }); setDirty();
+    }
+    connectFrom = undefined; $('ed-connect').classList.remove('on'); hint();
+    rebuild(); select({ type: 'link', i: topo.links.length - 1 });
+    return;
+  }
+  select(hit);
+  if (hit?.type === 'node') {
+    const p = groundPoint(), hn = findNode(hit.id), dragId = (hn && hostOf(hn)) || hit.id;
+    if (p) { dragging = { id: dragId, off: nodes[dragId].position.clone().sub(p).setY(0), moved: false }; controls.enabled = false; }
+  }
+});
+function renderPopup() {
+  if (openList === '#media') {
+    $('popup').hidden = false;
+    $('popup-focus').hidden = true;
+    $('popup-title').textContent = 'New & upcoming';
+    $('popup-sub').textContent = 'Recently added to the library, and what Sonarr / Radarr expect next';
+    const body = $('popup-body'), keep = body.dataset.k === 'media' ? body.scrollTop : 0, html = mediaHTML();
+    if (body.dataset.html !== html) { body.innerHTML = html; body.dataset.html = html; body.scrollTop = keep; }
+    body.dataset.k = 'media';
+    return;
+  }
+  $('popup-body').dataset.k = ''; $('popup-body').dataset.html = '';
+  const n = openList && nodes[openList]?.userData.hasPopup && findNode(openList);
+  $('popup').hidden = !n;
+  $('popup-focus').hidden = !n;
+  if (!n) { openList = null; return; }
+  $('popup-title').textContent = n.name;
+  const isGl = n.id === glId, H = glLive?.host, F = fbxLive;
+  $('popup-sub').textContent = n.id === fbxId
+    ? (F ? `Devices online · ${F.system?.model || 'Freebox'} · firmware ${F.system?.firmware || '?'} · public IP ${F.connection.ipv4 || '?'} · up ${F.system?.uptime || '?'}` : 'Freebox API unreachable')
+    : isGl
+    ? (H ? `Docker containers · ${H.hostname} · ${H.os} · ${H.cpu_name} · up ${H.uptime}` : 'Glances unreachable')
+    : `Containers & VMs${hostLive[n.id] ? ' · Proxmox node ' + hostLive[n.id].node : ''}`;
+  $('popup-body').innerHTML = popupHTML(n);
+}
+function setOpenList(id) {
+  const changed = openList !== id;
+  openList = id;
+  if (id && id === glId) dockerOpen = false;   // the NAS card replaces the containers
+  renderPopup();
+  $('media-btn').classList.toggle('on', id === '#media');
+  for (const [nid, g] of Object.entries(nodes)) g.userData.labelEl?.classList.toggle('open', nid === id);
+  for (const [nid, g] of Object.entries(nodes)) { const n = findNode(nid); if (n && g.userData.hasPopup) g.userData.labelEl.innerHTML = nodeLabelHTML(n); }
+  syncDocker(); syncDockerTag();
+  if (changed && lastState) setTimeout(replaceStreams, 40);
+}
+$('popup-x').onclick = () => setOpenList(null);
+$('popup-focus').onclick = () => { if (openList && nodes[openList]) focusNode(openList); };
+renderer.domElement.addEventListener('dblclick', e => {
+  if (editing) return;
+  const h = pick(e);
+  if (h?.type === 'node' && nodes[h.id]) focusNode(h.id);
+});
+let downAt = null;
+renderer.domElement.addEventListener('pointerdown', e => { if (!editing && e.button === 0) downAt = [e.clientX, e.clientY]; });
+renderer.domElement.addEventListener('pointerup', e => {
+  if (editing || !downAt) return;
+  const moved = Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]); downAt = null;
+  if (moved > 5) return;   // that was a rotate/pan drag, not a click
+  const h = pick(e), dk = dockerHit();
+  if (dk) { dk.el.classList.toggle('pin'); return; }   // click a container: keep its details shown
+  const n = h?.type === 'node' ? findNode(h.id) : null;
+  const host = n && (nodes[n.id]?.userData.hasPopup ? n.id : hostOf(n));
+  if (!host && dockerOpen) toggleDocker(false);
+  setOpenList(host && host !== openList ? host : null);
+});
+let hoverEl = null;
+function setSnapLine(line, a, b) {
+  line.geometry.dispose();
+  line.geometry = new THREE.BufferGeometry().setFromPoints([a, b]);
+  line.visible = true;
+}
+renderer.domElement.addEventListener('pointermove', e => {
+  if (!dragging) {   // show the name tag of the hovered guest
+    const h = pick(e), g = h?.type === 'node' && nodes[h.id], el = g ? g.userData.labelEl : null;
+    document.body.classList.toggle('over-host', !editing && ((!!g && (!!g.userData.hasPopup || !!g.userData.guest)) || !!dockerHit()));
+    let wel = null;
+    if (!g) { const hw = ray.intersectObjects(wifiGroup.children, true)[0]; for (let o = hw?.object; o; o = o.parent) if (o.userData.wifiMac) { wel = (wifiDevs.get(o.userData.wifiMac) || vpnDevs.get(o.userData.wifiMac.slice(4)))?.el; break; } }
+    if (!el && !wel) { const d = dockerHit(); if (d) wel = d.el; }
+    const target = el || wel;
+    if (target !== hoverEl) { hoverEl?.classList.remove('hover'); target?.classList.add('hover'); hoverEl = target; }
+    return;
+  }
+  pick(e); const p = groundPoint(); if (!p) return;
+  const n = topo.nodes.find(n => n.id === dragging.id), g = nodes[dragging.id];
+  let nx = Math.round((p.x + dragging.off.x) * 2) / 2, nz = Math.round((p.z + dragging.off.z) * 2) / 2;
+  let matchX = null, matchZ = null;
+  for (const o of topo.nodes) {
+    if (o.id === n.id || hostOf(o)) continue;
+    if (Math.abs(nx - o.x) <= .65 && (!matchX || Math.abs(nx - o.x) < Math.abs(nx - matchX.x))) matchX = o;
+    if (Math.abs(nz - o.z) <= .65 && (!matchZ || Math.abs(nz - o.z) < Math.abs(nz - matchZ.z))) matchZ = o;
+  }
+  if (matchX) { nx = matchX.x; setSnapLine(snapXLine, new THREE.Vector3(nx, .08, Math.min(nz, matchX.z) - 6), new THREE.Vector3(nx, .08, Math.max(nz, matchX.z) + 6)); }
+  else snapXLine.visible = false;
+  if (matchZ) { nz = matchZ.z; setSnapLine(snapZLine, new THREE.Vector3(Math.min(nx, matchZ.x) - 6, .08, nz), new THREE.Vector3(Math.max(nx, matchZ.x) + 6, .08, nz)); }
+  else snapZLine.visible = false;
+  n.x = nx; n.z = nz;
+  hint(`Position: X ${n.x}, Z ${n.z}${matchX || matchZ ? ' · aligned' : ''}`);
+  if (n.x !== g.position.x || n.z !== g.position.z) {
+    const dx = n.x - g.position.x, dz = n.z - g.position.z;
+    dragging.moved = true; g.position.set(n.x, 0, n.z);
+    for (const m of allNodes()) if (m.host === n.id && nodes[m.id]) { nodes[m.id].position.x += dx; nodes[m.id].position.z += dz; }
+    selRing.position.x += dx; selRing.position.z += dz;
+  }
+});
+addEventListener('pointerup', () => {
+  if (!dragging) return;
+  const moved = dragging.moved; dragging = null; controls.enabled = true;
+  snapXLine.visible = snapZLine.visible = false;
+  hint();
+  if (moved) { setDirty(); rebuild(); }
+});
+
+// ---------------------------------------------------------------- viewbar, camera presets & smooth framing
+function applyPrefsUI() {
+  document.body.classList.toggle('hud-collapsed', !!prefs.hudCollapsed);
+  document.body.classList.toggle('labels-compact', prefs.labelMode === 'compact');
+  document.body.classList.toggle('labels-hover', prefs.labelMode === 'hover');
+  $('vb-hud').classList.toggle('on', !prefs.hudCollapsed);
+  $('vb-labels').textContent = `Labels: ${prefs.labelMode[0].toUpperCase() + prefs.labelMode.slice(1)}`;
+  $('vb-labels').classList.toggle('on', prefs.labelMode !== 'full');
+  $('vb-zones').classList.toggle('on', !!prefs.showZones);
+}
+function toggleHud() {
+  prefs.hudCollapsed = !prefs.hudCollapsed; savePrefs(); applyPrefsUI();
+  setTimeout(replaceStreams, 240);
+}
+function cycleLabels() {
+  const order = ['full', 'compact', 'hover'];
+  prefs.labelMode = order[(order.indexOf(prefs.labelMode) + 1) % order.length];
+  savePrefs(); applyPrefsUI();
+}
+function toggleZones() {
+  prefs.showZones = !prefs.showZones; savePrefs(); applyPrefsUI(); syncZones();
+}
+$('hud-collapse').onclick = $('hud-pill').onclick = $('vb-hud').onclick = toggleHud;
+$('vb-labels').onclick = cycleLabels;
+$('vb-zones').onclick = toggleZones;
+$('vb-wifi').onclick = () => {
+  const total = fbxId ? (fbxLive?.hosts || []).filter(h => h.conn === 'wifi').length : 0;
+  prefs.wifiMode = wifiEffectiveMode(total) === 'all' ? 'active' : 'all';
+  savePrefs(); applyPrefsUI(); syncWifi();
+};
+$('vb-core').onclick = () => fitView('core', true);
+$('vb-fit').onclick = () => fitView('all', true);
+$('vb-reset').onclick = () => fitView('all', true, true);
+
+function saveCameraPref() {
+  if (camAnim) return;
+  prefs.cam = { pos: camera.position.toArray().map(v => +v.toFixed(2)), target: controls.target.toArray().map(v => +v.toFixed(2)), zoom: +camera.zoom.toFixed(3) };
+  savePrefs();
+}
+controls.addEventListener('start', () => { camAnim = null; if (docker) dockerMoved = true; });
+controls.addEventListener('end', () => { saveCameraPref(); scheduleZoneLabels(); });
+
+function flyTo(toTarget, toZoom, toOffset = null, onDone = null) {
+  const off = toOffset ? toOffset.clone() : camera.position.clone().sub(controls.target);
+  camAnim = {
+    t: 0, dur: .42,
+    fromTarget: controls.target.clone(), toTarget: toTarget.clone(),
+    fromPos: camera.position.clone(), toPos: toTarget.clone().add(off),
+    fromZoom: camera.zoom, toZoom, onDone
+  };
+}
+
+function getSafeViewport() {
+  const W = innerWidth, H = innerHeight;
+  const lp = $('left').getBoundingClientRect();
+  const L = (!prefs.hudCollapsed && W > 640) ? lp.right + 12 : 16;
+  let R = 16;
+  if (!$('popup').hidden && W > 960) R = Math.max(R, W - $('popup').getBoundingClientRect().left + 12);
+  if (!$('editor').hidden && W > 960) R = Math.max(R, W - $('editor').getBoundingClientRect().left + 12);
+  return { W, H, L, R, T: 54, B: 68 };
+}
+
+function shiftForSafeRect(center, camPos, zoom) {
+  const { W, H, L, R, T, B } = getSafeViewport();
+  const safeCx = (L + (W - R)) / 2, safeCy = (T + (H - B)) / 2;
+  const dxNdc = (safeCx / W - .5) * 2, dyNdc = (.5 - safeCy / H) * 2;
+  const q = new THREE.Matrix4().lookAt(camPos, center, camera.up);
+  const quat = new THREE.Quaternion().setFromRotationMatrix(q);
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(quat);
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(quat);
+  const halfW = (camera.right - camera.left) / 2 / zoom;
+  const halfH = (camera.top - camera.bottom) / 2 / zoom;
+  return right.multiplyScalar(-dxNdc * halfW).add(up.multiplyScalar(-dyNdc * halfH));
+}
+
+function fitView(mode = 'all', animateCam = false, resetAngle = false, onlyBox = null) {
+  const box = new THREE.Box3();
+  if (onlyBox) box.copy(onlyBox);
+  else for (const g of Object.values(nodes)) box.expandByObject(g);
+  if (storageGrp && !onlyBox) box.expandByObject(storageGrp);
+  if (docker && !onlyBox) for (const d of docker.cubes.values()) box.expandByPoint(d.g.position);
+  if (dlAnchor && !onlyBox) {
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion); right.y = 0;
+    if (right.lengthSq() > 1e-6) right.normalize();
+    box.expandByPoint(dlAnchor.position.clone());
+    box.expandByPoint(dlAnchor.position.clone().addScaledVector(right, 5.5));
+  }
+  if (!onlyBox && mode !== 'core' && wifiGroup.children.length) box.expandByObject(wifiGroup);
+  if (box.isEmpty()) return;
+  const c = box.getCenter(new THREE.Vector3());
+  const off = resetAngle ? DEFAULT_CAM_OFFSET.clone() : camera.position.clone().sub(controls.target);
+  const savedPos = camera.position.clone(), savedTgt = controls.target.clone(), savedZoom = camera.zoom;
+  controls.target.copy(c); camera.position.copy(c).add(off);
+  camera.zoom = 1; camera.updateProjectionMatrix(); camera.lookAt(c); camera.updateMatrixWorld();
+  let mx = 0, my = 0;
+  for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {
+    const p = new THREE.Vector3(x, y, z).project(camera); mx = Math.max(mx, Math.abs(p.x)); my = Math.max(my, Math.abs(p.y));
+  }
+  const { W, H, L, R, T, B } = getSafeViewport();
+  const availW = Math.max(.3, (W - L - R) / W), availH = Math.max(.3, (H - T - B) / H);
+  const targetZoom = Math.min(2.1, Math.max(.38, Math.min(.88 * availW / Math.max(mx, .05), .84 * availH / Math.max(my, .05))));
+  const shift = shiftForSafeRect(c, c.clone().add(off), targetZoom);
+  const finalTarget = c.clone().add(shift);
+  if (animateCam) {
+    camera.position.copy(savedPos); controls.target.copy(savedTgt); camera.zoom = savedZoom;
+    camera.updateProjectionMatrix(); camera.updateMatrixWorld();
+    flyTo(finalTarget, targetZoom, off, () => { orientAttachments(); replaceStreams(); saveCameraPref(); });
+  } else {
+    camAnim = null;
+    controls.target.copy(finalTarget); camera.position.copy(finalTarget).add(off);
+    camera.zoom = targetZoom; camera.updateProjectionMatrix();
+    controls.update(); camera.updateMatrixWorld(); orientAttachments();
+  }
+}
+
+function focusNode(id) {
+  const g = nodes[id]; if (!g) return;
+  const off = camera.position.clone().sub(controls.target);
+  const z = Math.max(camera.zoom, 1.15);
+  const c = g.position.clone().add(new THREE.Vector3(0, 1.2, 0));
+  const shift = shiftForSafeRect(c, c.clone().add(off), z);
+  flyTo(c.add(shift), z, off, () => { orientAttachments(); replaceStreams(); saveCameraPref(); });
+}
+
+$('fit').onclick = e => { e.preventDefault(); fitView('all', true); };
+function replaceStreams() {
+  controls.update(); camera.updateMatrixWorld();
+  for (const o of [...streams.values()]) removeStream(o);
+  if (lastState) applyState(lastState);
+}
+
+// ---------------------------------------------------------------- animation
+const dummy = new THREE.Object3D();
+const clock = new THREE.Clock();
+function animate() {
+  const dt = Math.min(clock.getDelta(), .1), t = clock.elapsedTime;
+  if (camAnim) {
+    camAnim.t += dt;
+    const p = Math.min(1, camAnim.t / camAnim.dur), e = 1 - Math.pow(1 - p, 3);
+    controls.target.lerpVectors(camAnim.fromTarget, camAnim.toTarget, e);
+    camera.position.lerpVectors(camAnim.fromPos, camAnim.toPos, e);
+    camera.zoom = camAnim.fromZoom + (camAnim.toZoom - camAnim.fromZoom) * e;
+    camera.updateProjectionMatrix();
+    if (p >= 1) { const cb = camAnim.onDone; camAnim = null; if (cb) cb(); scheduleZoneLabels(); }
+  }
+  const az = Math.atan2(camera.position.x - controls.target.x, camera.position.z - controls.target.z);
+  if (lastAzimuth === null || Math.abs(az - lastAzimuth) > .01) { lastAzimuth = az; orientAttachments(); orientDocker(); scheduleZoneLabels(); }
+  const zf = camera.zoom < .68;
+  if (zf !== lastZoomFar) { lastZoomFar = zf; document.body.classList.toggle('zoom-far', zf); }
+  for (const n of Object.values(nodes)) for (const m of n.userData.spin || []) m.rotation.y += dt * .15;
+  for (const l of leds) {
+    const on = Math.sin(t * l.rate + l.phase) > -0.3 ? 1 : .25;
+    l.m.material.color.copy(l.color).multiplyScalar(on);
+  }
+  if (selRing.visible) selRing.material.opacity = .6 + .3 * Math.sin(t * 4);
+  for (const o of streams.values()) {
+    const paused = o.s.paused;
+    if (!paused) o.t += dt * o.speed / o.len;
+    const scr = o.dev.userData.screen;
+    if (scr) scr.material.color.set(o.vpn ? C_VPN : o.scope === 'wan' ? C.wan : C.lan).multiplyScalar(paused ? .25 : .45 + .15 * Math.sin(t * 2.3));
+    o.core.material.transparent = paused;
+    o.core.material.opacity = paused ? .3 : 1;
+    o.halo.material.opacity = paused ? .08 : .25;
+    for (let i = 0; i < o.count; i++) {
+      const u = (i / o.count + o.t) % 1;
+      o.path.getPointAt(u, dummy.position);
+      dummy.scale.setScalar(0.75 + 0.5 * Math.sin((u * 40) + i)); dummy.updateMatrix();
+      o.core.setMatrixAt(i, dummy.matrix); o.halo.setMatrixAt(i, dummy.matrix);
+    }
+    o.core.count = o.halo.count = o.count;
+    o.core.instanceMatrix.needsUpdate = o.halo.instanceMatrix.needsUpdate = true;
+  }
+  if (docker) animateDocker(t);
+  for (const f of gflows.values()) {
+    f.t += dt * f.speed / f.len;
+    for (let i = 0; i < f.count; i++) {
+      const u = (i / f.count + f.t) % 1;
+      f.path.getPointAt(u, dummy.position);
+      dummy.scale.setScalar(.6 + .3 * Math.sin(u * 30 + i)); dummy.updateMatrix();
+      f.core.setMatrixAt(i, dummy.matrix); f.halo.setMatrixAt(i, dummy.matrix);
+    }
+    f.core.count = f.halo.count = f.count;
+    f.core.instanceMatrix.needsUpdate = f.halo.instanceMatrix.needsUpdate = true;
+  }
+  if (lastOk) $('age').textContent = `updated ${Math.round((Date.now() - lastOk) / 1000)}s ago`;
+  controls.update();
+  renderer.render(scene, camera);
+  labelRenderer.render(scene, camera);
+  requestAnimationFrame(animate);
+}
+
+// read-only handle for debugging / automated tests
+window.__viz = { get sel() { return sel; }, pick: e => pick(e), get topo() { return topo; }, get nodes() { return nodes; }, get streams() { return streams; },
+  camera, controls, prefs, fitView, focusNode, autoArrange, toggleHud, cycleLabels, toggleZones, zoneLabels, placeZoneLabels, toggleDocker, get dockerOpen() { return dockerOpen; }, expandedStreams, get docker() { return docker; }, get gflows() { return gflows; }, syncDocker, setOpenList: id => setOpenList(id) };
+
+applyPrefsUI();
+await loadTopology();
+buildTopology();
+await poll();
+if (prefs.cam && Array.isArray(prefs.cam.pos) && Array.isArray(prefs.cam.target) && typeof prefs.cam.zoom === 'number') {
+  camera.position.fromArray(prefs.cam.pos);
+  controls.target.fromArray(prefs.cam.target);
+  camera.zoom = Math.min(3, Math.max(.35, prefs.cam.zoom));
+  camera.updateProjectionMatrix(); controls.update(); camera.updateMatrixWorld(); orientAttachments();
+} else {
+  fitView('all', false);   // after the first poll so Proxmox guests (tray size) are known
+}
+replaceStreams();   // stream spots are chosen on screen, so redo them for the fitted view
+loadHistory(); setInterval(loadHistory, 60000);
+setInterval(poll, 3000);
+animate();
+</script>
+</body>
+</html>

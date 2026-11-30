@@ -1,0 +1,14 @@
+services:
+  homelab-live:
+    build: .
+    container_name: homelab-live
+    restart: unless-stopped
+    env_file: homelab-live.env
+    ports:
+      - "9877:9877"
+    volumes:
+      - ./data:/data
+      # Freebox CA, if you use the Freebox integration (set FREEBOX_CA=/certs/freebox-ca.pem)
+      # - ./freebox-ca.pem:/certs/freebox-ca.pem:ro
+    # For ENABLE_NETFLOW=1 instead: network_mode: host, cap_add: [NET_ADMIN],
+    # and mount /var/run/docker.sock:/var/run/docker.sock:ro (drop the ports section).

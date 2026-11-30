@@ -1,0 +1,16 @@
+{
+  "_comment": "Default layout, used until you save your own from the editor (saved to the state directory).",
+  "nodes": [
+    {"id": "internet", "kind": "globe", "name": "Internet", "sub": "ISP", "x": -11, "z": -7},
+    {"id": "router", "kind": "router", "name": "Router", "sub": "192.168.1.1", "x": -3, "z": -2},
+    {"id": "media", "kind": "server", "name": "Media server", "sub": "192.168.1.10 · Jellyfin + Plex", "x": 5, "z": -5}
+  ],
+  "links": [
+    {"a": "internet", "b": "router", "label": "WAN"},
+    {"a": "router", "b": "media", "label": "1 GbE"}
+  ],
+  "gateway": "router",
+  "internet": "internet",
+  "media_servers": {"jellyfin": "media", "plex": "media"},
+  "lan_attach": "router"
+}

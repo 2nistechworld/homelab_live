@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+# your configuration and data stay local
+*.env
+!homelab-live.env.example
+data/
+history.json
+*.pem
