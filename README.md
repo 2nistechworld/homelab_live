@@ -48,6 +48,42 @@ your own router, NAS or service is one file ([guide](docs/integrations.md)).
   - Integrations you don't place are matched automatically: a server by its IP in a device's details, router integrations to the internet gateway, a hypervisor to the hypervisor device.
   - A hypervisor's guests appear in its glass tray, matched by VMID, then by name.
 
+## What the particles mean
+
+Every particle comes from real data polled every few seconds; nothing is random decoration. There are two kinds of
+particle flows.
+
+**Media streams.** Each Jellyfin or Plex session that is playing creates a flow. It runs from the device the media
+server is placed on to the device watching, along the shortest path over your cables. The flow's speed and density
+come from the stream's bitrate.
+
+- **Orange:** a LAN viewer.
+- **Blue:** an internet viewer; the flow goes out through the router and the globe.
+- **Yellow:** a VPN client; the flow goes through the globe to the client's device.
+
+**Measured traffic.** Measured rates become particles on a cable, moving in the direction with more traffic. They are
+green unless noted.
+
+| Flow | Data (role) | Drawn on |
+|---|---|---|
+| Internet line | `gateway`: WAN download / upload | router ↔ globe |
+| Router Ethernet ports | `switch_ports`: port counters | router ↔ the cable leading to the devices seen behind that port |
+| Server network card | `host`: NIC rates (Glances) | server ↔ its first cable |
+| Hypervisor network card | `hypervisor`: node rates (Proxmox, 1-minute average) | hypervisor ↔ its cable |
+| VMs / LXC containers | `hypervisor`: each guest's rates | guest ↔ its host, inside the glass tray |
+| Wi-Fi devices | `lan_devices`: each device's rates | router ↔ the device in the Wi-Fi ring |
+| Docker containers (light blue) | `containers`: each container's rates (Glances) | whale ↔ server, along the dashed line |
+| Torrents (purple) | `torrents`: download / upload (Transmission) | torrent client's device → … → globe |
+| Remote access (pink) | `remote_access`: the tunnel container's traffic | server → … → globe |
+
+All flows follow the same rules, so equal traffic looks the same everywhere:
+
+- **Speed:** about 5 + 0.25 per Mb/s, capped at 60 Mb/s.
+- **Density:** the particles per length of cable grow the same way, with at least 3 and at most 160 particles per flow.
+- **Below 1 Mb/s:** speed and density shrink with the square root of the rate, so a few kb/s crawl instead of racing.
+- **Thresholds:** a flow disappears below about 50 kb/s on cables, 20 kb/s for Wi-Fi devices and containers, and
+  10 kb/s for VMs.
+
 ## Requirements
 
 - Linux with Python 3.11 or newer (tested with 3.13). No packages to install.
