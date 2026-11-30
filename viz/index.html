@@ -1057,15 +1057,6 @@ function findSpot(hubId, labelY, w, h, skip) {
   if (bestRect) placedRects.push(bestRect);
   return best;
 }
-// move a Wi-Fi device (and its dashed link) out of the grid, or back home
-function moveWifi(w, pos) {
-  w.g.position.copy(pos); w.g.updateMatrixWorld(true);
-  w.to = pos.clone().add(new THREE.Vector3(0, .3, 0));
-  w.line.geometry.dispose();
-  w.line.geometry = new THREE.BufferGeometry().setFromPoints(arc(portOf(fbxId), w.to, 1.5).getPoints(32));
-  w.line.computeLineDistances();
-  const f = gflows.get('#w' + w.h.mac); if (f) { removeFlow(f); gflows.delete('#w' + w.h.mac); }
-}
 
 function addStream(s) {
   const scope = s.scope === 'wan' ? 'wan' : 'lan';
@@ -1074,16 +1065,12 @@ function addStream(s) {
   const vd = !wd ? vpnAt(s.remote_ip) : null;   // a VPN client: the card goes on its device next to the globe
   const slot = wd || vd ? -1 : freeSlot(scope);
   const cardW = s.poster ? 312 : 256, cardH = (s.poster ? 150 : 125) + (wd || vd ? 45 : 15);
-  const spotHub = wd ? fbxId : scope === 'wan' ? (has(topo.internet) ? topo.internet : lanHub()) : lanHub();
+  const spotHub = scope === 'wan' ? (has(topo.internet) ? topo.internet : lanHub()) : lanHub();
   let dev;
   if (wd) {
-    // isolate the playing device: lift it out of the Wi-Fi grid to the emptiest spot near the Freebox
+    // the playing device stays in the Wi-Fi ring with the others; the stream tag sits above its name
     const labelY = wd.g.userData.labelY * wd.g.scale.y + .9;
-    if (!(wd.streamKey && streams.has(wd.streamKey))) {
-      const spot = findSpot(spotHub, labelY, cardW, cardH, wd);
-      if (spot) moveWifi(wd, spot);
-      wd.streamKey = s.key;
-    }
+    wd.streamKey = s.key;
     dev = new THREE.Group(); dev.position.copy(wd.g.position); dev.userData.labelY = labelY;
   }
   else if (vd) {
@@ -1164,7 +1151,7 @@ function updateStream(o, s) {
 
 function removeStream(o) {
   if (!lastState?.streams?.some(x => x.key === o.s.key)) expandedStreams.delete(o.s.key);
-  if (o.wd && o.wd.streamKey === o.s.key && wifiDevs.get(o.wd.h.mac) === o.wd) { moveWifi(o.wd, o.wd.home); o.wd.streamKey = null; }
+  if (o.wd && o.wd.streamKey === o.s.key) o.wd.streamKey = null;
   if (o.vd && o.vd.streamKey === o.s.key) { o.vd.el.classList.remove('streaming'); o.vd.streamKey = null; }
   for (const m of [o.access, o.glow, o.core, o.halo, o.dev]) if (m) { disposeTree(m); scene.remove(m); }
   streams.delete(o.s.key);
@@ -1395,8 +1382,7 @@ function syncWifi() {
     const w = wifiDevs.get(h.mac); if (!w) continue;
     w.h = h;
     if (!w.el.classList.contains('hover')) w.el.innerHTML = wifiLabelHTML(h);
-    w.el.classList.toggle('streaming', h.ips.some(ip => streamingIps.has(ip)));
-    w.el.classList.toggle('active', h.down_bps + h.up_bps >= 100e3);
+    w.el.classList.toggle('active', h.ips.some(ip => streamingIps.has(ip)) || h.down_bps + h.up_bps >= 100e3);
     w.line.material.color.setHex(SIGCOL[sigClass(h.signal)]);
     const mbps = (h.down_bps + h.up_bps) / 1e6, down = h.down_bps >= h.up_bps, key = '#w' + h.mac;
     if (w.g.userData.screen) w.g.userData.screen.material.color.set(0x00c9a0).multiplyScalar(mbps > .02 ? .9 : .3);
