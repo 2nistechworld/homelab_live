@@ -3,12 +3,12 @@
 homelab live: exporter + 3D live view of a home network (Python 3 standard library only).
 
 Polls the services configured in the environment (Jellyfin, Plex, Freebox, Proxmox, Glances, Transmission,
-Sonarr / Radarr, AdGuard Home), serves the three.js page in ./viz at /viz/, the live JSON at /api/state,
-/api/history, /api/alerts, the layout at /api/topology and Prometheus metrics at /metrics.
+Sonarr / Radarr, AdGuard Home) and serves the three.js page in ./viz at /viz/, the live JSON at /api/state,
+/api/history (24 h of 1-minute averages), /api/alerts and the layout at /api/topology.
 Every integration is optional: leave its variables empty and it is skipped. See README.md.
 
-Optional netflow mode (ENABLE_NETFLOW=1, Linux host with conntrack + docker socket): per-container
-LAN / WAN / internal traffic and the measured throughput of Jellyfin streams.
+Optional netflow mode (ENABLE_NETFLOW=1, Linux host with conntrack + docker socket): measured throughput
+of Jellyfin streams (bytes sent to the client IP).
 """
 import hashlib
 import hmac
@@ -67,8 +67,6 @@ ENABLE_NETFLOW = os.environ.get("ENABLE_NETFLOW", "1") not in ("0", "false", "no
 
 lock = threading.Lock()
 topo_lock = threading.Lock()   # serialises layout saves
-counters = {}          # (container, direction, scope) -> bytes
-conn_gauge = {}        # (container, scope) -> count
 flows_prev = {}        # flow key -> (orig_bytes, reply_bytes)
 peer_tx_rate = {}      # peer ip -> bytes/s sent to that peer (by any container/host)
 jf_streams = []        # list of (labels dict, values dict)
@@ -213,9 +211,7 @@ def collect_conntrack():
     ipmap = docker_containers()
     hostset = host_ips()
     seen = {}
-    conns = {}
     peer_tx = {}
-    deltas = {}
     for key, orig, reply in parse_conntrack():
         att = attribute(orig, reply, ipmap, hostset)
         if not att:
@@ -228,19 +224,9 @@ def collect_conntrack():
         d_r = rb - prb if rb >= prb else rb
         # originator: orig bytes = container tx; else orig bytes = container rx
         tx, rx = (d_o, d_r) if originator else (d_r, d_o)
-        scope = classify(peer, ipmap, hostset)
-        for direction, n in (("tx", tx), ("rx", rx)):
-            if n:
-                k = (container, direction, scope)
-                deltas[k] = deltas.get(k, 0) + n
-        conns[(container, scope)] = conns.get((container, scope), 0) + 1
         if tx:
             peer_tx[peer] = peer_tx.get(peer, 0) + tx
     with lock:
-        for k, n in deltas.items():
-            counters[k] = counters.get(k, 0) + n
-        conn_gauge.clear()
-        conn_gauge.update(conns)
         flows_prev.clear()
         flows_prev.update(seen)
         peer_tx_rate.clear()
@@ -1373,229 +1359,6 @@ def loop():
         time.sleep(max(0.5, INTERVAL - (time.time() - t0)))
 
 
-# ---------------------------------------------------------------- exposition
-def esc(v):
-    return str(v).replace("\\", "\\\\").replace("\n", " ").replace('"', '\\"')
-
-
-def fmt_labels(d):
-    return "{" + ",".join('%s="%s"' % (k, esc(v)) for k, v in d.items()) + "}"
-
-
-def render_app(out, app, up, streams, measured):
-    out.append("# TYPE %s_up gauge" % app)
-    out.append("%s_up %d" % (app, up))
-    out.append("# TYPE %s_active_streams gauge" % app)
-    out.append("%s_active_streams %d" % (app, len(streams)))
-    gauges = [("bitrate_bps", "bitrate", "Declared stream bitrate (transcode target or source)."),
-              ("progress_ratio", "progress", "Playback position 0..1."),
-              ("paused", "paused", "1 if paused.")]
-    if measured:
-        gauges.append(("measured_bps", "measured", "Measured bits/s sent to the client IP (conntrack)."))
-    for suffix, key, help_ in gauges:
-        metric = "%s_stream_%s" % (app, suffix)
-        out.append("# HELP %s %s" % (metric, help_))
-        out.append("# TYPE %s gauge" % metric)
-        for labels, values in streams:
-            out.append("%s%s %s" % (metric, fmt_labels(labels), values[key]))
-
-
-def _g(out, name, help_, rows, kind="gauge"):
-    """One metric family; rows = [(labels dict, value)], None values skipped."""
-    rows = [(l, v) for l, v in rows if isinstance(v, (int, float))]
-    if not rows:
-        return
-    out.append("# HELP homelab_%s %s" % (name, help_))
-    out.append("# TYPE homelab_%s %s" % (name, kind))
-    for labels, v in rows:
-        out.append("homelab_%s%s %s" % (name, fmt_labels(labels) if labels else "", float(v)))
-
-
-def render_homelab(out):
-    """Everything the 3D view knows, as Prometheus gauges (caller holds `lock`)."""
-    up = lambda x: 1 if x else 0
-    # --- Freebox: internet, LAN devices, Wi-Fi, switch ports, VPN
-    if FREEBOX_HOST:
-        F = fbx_state
-        _g(out, "freebox_up", "Freebox API reachable.", [({}, up(F.get("up")))])
-        c = F.get("connection") if F.get("up") else None
-        if c:
-            _g(out, "internet_up", "Internet connection state is up.", [({"media": c.get("media") or ""}, up(c.get("state") == "up"))])
-            _g(out, "internet_rate_bps", "Internet traffic (bit/s).", [({"direction": "down"}, c["rx_bps"]), ({"direction": "up"}, c["tx_bps"])])
-            _g(out, "internet_bandwidth_bps", "Line speed (bit/s).", [({"direction": "down"}, c.get("bw_down")), ({"direction": "up"}, c.get("bw_up"))])
-            sy = F.get("system") or {}
-            _g(out, "freebox_temperature_celsius", "Freebox sensors.", [({"sensor": x["name"] or "?"}, x["value"]) for x in sy.get("sensors") or []])
-            _g(out, "freebox_fan_rpm", "Freebox fans.", [({"fan": x["name"] or "?"}, x["value"]) for x in sy.get("fans") or []])
-            hosts = F.get("hosts") or []
-            _g(out, "lan_devices_online", "Devices online by connection type.",
-               [({"conn": k or "other"}, sum(1 for h in hosts if (h["conn"] or "other") == (k or "other"))) for k in sorted({h["conn"] or "other" for h in hosts})])
-            dev = lambda h: {"name": h["name"] or h["mac"], "mac": h["mac"] or "", "ip": (h["ips"] or [""])[0], "conn": h["conn"] or ""}
-            _g(out, "lan_device_rate_bps", "Traffic per LAN device as seen by the Freebox (bit/s).",
-               [(dict(dev(h), direction="down"), h["down_bps"]) for h in hosts] + [(dict(dev(h), direction="up"), h["up_bps"]) for h in hosts])
-            wifi = [h for h in hosts if h["conn"] == "wifi"]
-            _g(out, "wifi_signal_dbm", "Wi-Fi signal per device.", [(dict(dev(h), band=h.get("band") or ""), h.get("signal")) for h in wifi])
-            _g(out, "wifi_link_mbps", "Wi-Fi PHY rate per device.", [(dict(dev(h), direction="down"), h.get("phy_down_mbps")) for h in wifi])
-            ports = F.get("ports") or []
-            _g(out, "switch_port_up", "Freebox Ethernet port link up.", [({"port": str(p["id"]), "name": p["name"]}, up(p["link"] == "up")) for p in ports])
-            _g(out, "switch_port_rate_bps", "Freebox Ethernet port traffic, seen from the box (bit/s).",
-               [({"port": str(p["id"]), "direction": "to_device"}, p["tx_bps"]) for p in ports] + [({"port": str(p["id"]), "direction": "from_device"}, p["rx_bps"]) for p in ports])
-            v = F.get("vpn")
-            if v:
-                _g(out, "vpn_server_up", "VPN server started.", [({"server": x["name"], "type": x["type"]}, up(x["state"] == "started")) for x in v["servers"]])
-                conns = {x["user"]: x for x in v["conns"]}
-                _g(out, "vpn_user_connected", "VPN user connected.", [({"user": u["login"]}, up(u["login"] in conns)) for u in v["users"]])
-                _g(out, "vpn_rate_bps", "VPN client traffic (bit/s).", [({"user": x["user"], "direction": "down"}, x["down_bps"]) for x in v["conns"]]
-                   + [({"user": x["user"], "direction": "up"}, x["up_bps"]) for x in v["conns"]])
-                _g(out, "vpn_session_bytes", "Bytes transferred in the current VPN session.", [({"user": x["user"], "direction": "down"}, x["down_bytes"]) for x in v["conns"]]
-                   + [({"user": x["user"], "direction": "up"}, x["up_bytes"]) for x in v["conns"]])
-                _g(out, "vpn_session_start_seconds", "Unix time the VPN session started.", [({"user": x["user"], "src_ip": x.get("src_ip") or ""}, x.get("since")) for x in v["conns"]])
-    # --- NAS (Glances): host, containers, storage, disks, tunnel
-    if GLANCES_URL:
-        G = gl_state
-        _g(out, "nas_up", "Glances reachable.", [({}, up(G.get("up")))])
-        if G.get("up"):
-            h = G.get("host") or {}
-            _g(out, "nas_cpu_percent", "NAS CPU usage.", [({}, h.get("cpu"))])
-            _g(out, "nas_load1", "NAS 1-minute load.", [({}, h.get("load1"))])
-            _g(out, "nas_memory_bytes", "NAS memory.", [({"kind": "used"}, h.get("mem_used")), ({"kind": "total"}, h.get("mem_total"))])
-            _g(out, "nas_temperature_celsius", "NAS CPU package temperature.", [({}, h.get("temp"))])
-            if h.get("nic"):
-                _g(out, "nas_nic_rate_bps", "NAS network card traffic (bit/s).", [({"iface": h["nic"]["name"], "direction": "rx"}, h["nic"]["rx_bps"]),
-                                                                                 ({"iface": h["nic"]["name"], "direction": "tx"}, h["nic"]["tx_bps"])])
-            cs = G.get("containers") or []
-            st = lambda c: (c.get("status") or "").lower()
-            _g(out, "container_running", "Docker container running (1) or not (0).", [({"name": c["name"], "status": st(c), "image": c.get("image") or ""},
-                                                                                       up(st(c) in ("running", "healthy", "unhealthy", "starting"))) for c in cs])
-            _g(out, "container_healthy", "Docker healthcheck: 1 healthy, 0 unhealthy (only containers with a healthcheck).",
-               [({"name": c["name"]}, up(st(c) == "healthy")) for c in cs if st(c) in ("healthy", "unhealthy")])
-            _g(out, "container_cpu_percent", "Container CPU.", [({"name": c["name"]}, c.get("cpu")) for c in cs])
-            _g(out, "container_memory_bytes", "Container memory.", [({"name": c["name"]}, c.get("mem")) for c in cs])
-            _g(out, "container_rate_bps", "Container network traffic (bit/s); absent for host-network containers.",
-               [({"name": c["name"], "direction": "rx"}, c.get("rx_bps")) for c in cs] + [({"name": c["name"], "direction": "tx"}, c.get("tx_bps")) for c in cs])
-            _g(out, "container_host_network", "1 when the container uses the host network (no traffic counters of its own).",
-               [({"name": c["name"]}, up(c.get("host_net"))) for c in cs])
-            # host-network Plex / Jellyfin: estimate their outgoing traffic from the bitrates of the streams they are playing
-            est = []
-            for c in cs:
-                app = next((a for a in ("plex", "jellyfin") if a in c["name"].lower()), None) if c.get("host_net") else None
-                if app and st(c) in ("running", "healthy", "unhealthy", "starting"):
-                    ss = jf_streams if app == "jellyfin" else plex_streams
-                    est.append(({"name": c["name"], "direction": "tx"}, sum(0 if v.get("paused") else v.get("bitrate", 0) for _, v in ss)))
-            _g(out, "container_rate_estimated_bps", "Estimated traffic of host-network media containers, from their playing streams (bit/s).", est)
-            sto = G.get("storage") or {}
-            vols = sto.get("volumes") or []
-            _g(out, "volume_bytes", "Storage volume size / used / free.", [({"volume": x["name"], "type": x["type"] or "", "kind": k}, x[k]) for x in vols for k in ("size", "used", "free")])
-            _g(out, "volume_used_ratio", "Storage volume fill 0..1.", [({"volume": x["name"], "type": x["type"] or ""}, x["percent"] / 100.0) for x in vols])
-            disks = sto.get("disks") or []
-            _g(out, "disk_rate_bytes", "Disk throughput (bytes/s).", [({"disk": d["name"], "direction": "read"}, d["read_bps"] / 8) for d in disks]
-               + [({"disk": d["name"], "direction": "write"}, d["write_bps"] / 8) for d in disks])
-            t = G.get("tunnel")
-            if t:
-                _g(out, "tunnel_up", "Remote-access tunnel container running.", [({"name": t["name"]}, up(t["running"]))])
-                _g(out, "tunnel_rate_bps", "Remote-access tunnel traffic (bit/s).", [({"name": t["name"], "direction": "to_visitors"}, t["tx_bps"]),
-                                                                                    ({"name": t["name"], "direction": "from_visitors"}, t["rx_bps"])])
-    # --- Proxmox
-    if PVE_URL:
-        P = pve_state
-        _g(out, "proxmox_up", "Proxmox API reachable.", [({}, up(P.get("up")))])
-        if P.get("up"):
-            ns = P.get("nodes") or []
-            _g(out, "proxmox_node_cpu_ratio", "Node CPU 0..1.", [({"node": n["node"]}, n.get("cpu")) for n in ns])
-            _g(out, "proxmox_node_memory_bytes", "Node memory.", [({"node": n["node"], "kind": "used"}, n.get("mem")) for n in ns] + [({"node": n["node"], "kind": "total"}, n.get("maxmem")) for n in ns])
-            _g(out, "proxmox_node_uptime_seconds", "Node uptime.", [({"node": n["node"]}, n.get("uptime")) for n in ns])
-            _g(out, "proxmox_node_rate_bps", "Node network traffic (bit/s, 1-minute average from the node RRD).",
-               [({"node": n["node"], "direction": d}, n.get(d + "_bps")) for n in ns for d in ("rx", "tx") if n.get(d + "_bps") is not None])
-            gs = P.get("guests") or []
-            gl = lambda g: {"vmid": str(g["vmid"]), "name": g["name"] or str(g["vmid"]), "type": "vm" if g["type"] == "qemu" else "lxc", "node": g.get("node") or ""}
-            _g(out, "proxmox_guest_running", "Guest running.", [(gl(g), up(g["status"] == "running")) for g in gs])
-            run = [g for g in gs if g["status"] == "running"]
-            _g(out, "proxmox_guest_cpu_ratio", "Guest CPU 0..1 of its cores.", [(gl(g), g["cpu"]) for g in run])
-            _g(out, "proxmox_guest_memory_bytes", "Guest memory.", [(dict(gl(g), kind="used"), g["mem"]) for g in run] + [(dict(gl(g), kind="total"), g.get("maxmem")) for g in run])
-            _g(out, "proxmox_guest_rate_bps", "Guest network traffic (bit/s).", [(dict(gl(g), direction="rx"), g["rx_bps"]) for g in run] + [(dict(gl(g), direction="tx"), g["tx_bps"]) for g in run])
-            _g(out, "proxmox_guest_uptime_seconds", "Guest uptime.", [(gl(g), g.get("uptime")) for g in run])
-    # --- Transmission
-    if TRANSMISSION_URL:
-        T = tr_state
-        _g(out, "torrent_up", "Transmission reachable.", [({}, up(T.get("up")))])
-        if T.get("up"):
-            _g(out, "torrent_rate_bps", "Torrent traffic (bit/s).", [({"direction": "down"}, T["dl_bps"]), ({"direction": "up"}, T["ul_bps"])])
-            _g(out, "torrents", "Torrents by state.", [({"state": k}, T.get(k)) for k in ("total", "downloading", "seeding", "stopped", "errors", "transferring")])
-    # --- Sonarr / Radarr queue
-    if ARR:
-        _g(out, "arr_up", "Sonarr / Radarr reachable.", [({"app": a}, up((arr_state.get("up") or {}).get(a))) for a in ARR])
-        items = arr_state.get("items") or []
-        _g(out, "download_progress_ratio", "Download queue progress 0..1.",
-           [({"app": d["app"], "title": d["title"], "episode": d["episode"], "status": d["state"] or d["status"]}, d["progress"]) for d in items])
-        _g(out, "downloads_queued", "Items in the download queue.", [({"app": a}, sum(1 for d in items if d["app"] == a)) for a in ARR])
-    # --- AdGuard Home
-    if ADGUARD:
-        A = adg_state
-        ins = A.get("instances") or []
-        _g(out, "adguard_up", "AdGuard instance reachable.", [({"instance": i["host"]}, up(i.get("up"))) for i in ins])
-        ok = [i for i in ins if i.get("up")]
-        _g(out, "adguard_protection_enabled", "AdGuard protection on.", [({"instance": i["host"]}, up(i.get("protection"))) for i in ok])
-        _g(out, "adguard_queries_24h", "DNS queries over AdGuard's 24 h window.", [({"instance": i["host"]}, i["queries"]) for i in ok])
-        _g(out, "adguard_blocked_24h", "Blocked DNS queries over 24 h.", [({"instance": i["host"]}, i["blocked"]) for i in ok])
-        _g(out, "adguard_processing_ms", "Average DNS processing time.", [({"instance": i["host"]}, i["avg_ms"]) for i in ok])
-        names = {}
-        for h in fbx_state.get("hosts") or []:
-            for a in (h.get("addrs") or []) + h.get("ips", []):
-                names[a] = h["name"] or a
-        for x in (fbx_state.get("vpn") or {}).get("users") or []:
-            names.setdefault(x["ip"], x["login"] + " (VPN)")
-        per = {}
-        for ip, cv in (A.get("clients") or {}).items():
-            n = names.get(ip, ip)
-            o = per.setdefault(n, [0, 0]); o[0] += cv["q"]; o[1] += cv["b"]
-        top = sorted(per.items(), key=lambda x: -x[1][0])[:25]
-        _g(out, "dns_client_queries_24h", "DNS queries per device over 24 h (top 25, IPv4 + IPv6 merged).", [({"device": n}, q) for n, (q, b) in top])
-        _g(out, "dns_client_blocked_recent", "Blocked queries per device in the recent query log.", [({"device": n}, b) for n, (q, b) in per.items() if b])
-        _g(out, "dns_top_blocked_hits_24h", "Top blocked domains over 24 h.", [({"domain": d}, n) for d, n in A.get("top_blocked") or []])
-    # --- streams by where they go (LAN / internet / VPN)
-    vpn_ips = {u["ip"] for u in ((fbx_state.get("vpn") or {}).get("users") or [])} | {c["local_ip"] for c in ((fbx_state.get("vpn") or {}).get("conns") or [])}
-    rows = {}
-    for app, ss in (("jellyfin", jf_streams), ("plex", plex_streams)):
-        for labels, values in ss:
-            where = "vpn" if labels.get("remote_ip") in vpn_ips else ("wan" if labels.get("scope") == "wan" else "lan")
-            k = (app, where)
-            r = rows.setdefault(k, [0, 0.0])
-            r[0] += 1
-            r[1] += 0 if values.get("paused") else values.get("bitrate", 0)
-    keys = [(a, w) for a in ("jellyfin", "plex") for w in ("lan", "wan", "vpn")]
-    _g(out, "streams", "Active streams by app and path.", [({"app": a, "path": w}, rows.get((a, w), [0, 0])[0]) for a, w in keys])
-    _g(out, "streams_bitrate_bps", "Bitrate of playing streams by app and path.", [({"app": a, "path": w}, rows.get((a, w), [0, 0])[1]) for a, w in keys])
-    # --- alerts & media
-    _g(out, "alerts", "Active alerts by level.", [({"level": l}, sum(1 for a in alerts_now if a["level"] == l)) for l in ("crit", "warn")])
-    _g(out, "alert_active", "One series per active alert.", [({"id": a["id"], "level": a["level"], "text": a["text"]}, 1) for a in alerts_now])
-    if media_state["recent"] or media_state["upcoming"]:
-        now = time.time()
-        _g(out, "media_added_24h", "Library entries added in the last 24 h.", [({}, sum(1 for x in media_state["recent"] if now - x["added"] < 86400))])
-        _g(out, "media_upcoming_7d", "Episodes / movies expected in the next 7 days.", [({}, sum(1 for x in media_state["upcoming"] if x["when"] - now < 7 * 86400))])
-
-
-def render():
-    out = []
-    with lock:
-        if ENABLE_NETFLOW:
-            out.append("# HELP netflow_bytes_total Bytes per container by direction and peer scope (conntrack).")
-            out.append("# TYPE netflow_bytes_total counter")
-            for (c, d, s), n in sorted(counters.items()):
-                out.append("netflow_bytes_total%s %d" % (fmt_labels({"container": c, "direction": d, "scope": s}), n))
-            out.append("# HELP netflow_connections Current tracked connections per container and scope.")
-            out.append("# TYPE netflow_connections gauge")
-            for (c, s), n in sorted(conn_gauge.items()):
-                out.append("netflow_connections%s %d" % (fmt_labels({"container": c, "scope": s}), n))
-        if JELLYFIN_URL:
-            render_app(out, "jellyfin", jf_up, jf_streams, ENABLE_NETFLOW)
-        if PLEX_URL:
-            render_app(out, "plex", plex_up, plex_streams, False)
-        try:
-            render_homelab(out)
-        except Exception as e:
-            print("homelab metrics failed:", e, flush=True)
-    return ("\n".join(out) + "\n").encode()
-
-
 def state_json():
     """Live state for the 3D view."""
     with lock:
@@ -1731,8 +1494,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
-        if path.startswith("/metrics"):
-            return self._send(200, render(), "text/plain; version=0.0.4")
         if path == "/api/state":
             return self._send(200, state_json(), "application/json")
         if path == "/api/topology":

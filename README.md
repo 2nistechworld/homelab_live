@@ -7,7 +7,7 @@ A live 3D map of a home network in the browser. Your devices sit on an isometric
 - Proxmox VMs and LXC containers, with CPU, RAM and traffic;
 - NAS CPU, RAM, temperature, network card, disks and Docker containers (Glances);
 - torrents (Transmission), the Sonarr / Radarr download queue, and DNS stats (AdGuard Home);
-- alerts, 24 h history charts, and Prometheus metrics for Grafana.
+- alerts and 24 h history charts.
 
 Every integration is optional. Fill in the ones you have and the others are skipped.
 
@@ -34,7 +34,6 @@ Every integration is optional. Fill in the ones you have and the others are skip
         /api/history      24 h series for the charts
         /api/topology     your layout (GET, POST from the editor)
         /api/alerts       {"status": "ok|warn|crit", "count": n, "alerts": [...]}
-        /metrics          Prometheus (jellyfin_*, plex_*, homelab_*)
 ```
 
 - **One process does everything.** `exporter.py` collects the data and serves the page; the browser does the rendering. You don't need a database, a build step, or any pip packages.
@@ -98,7 +97,7 @@ All settings are environment variables. `homelab-live.env.example` lists every o
 | Transmission | `TRANSMISSION_URL` (`…/transmission/rpc`), `TRANSMISSION_USER`, `TRANSMISSION_PASS` | |
 | Sonarr / Radarr | `SONARR_URL`, `SONARR_API_KEY`, `RADARR_URL`, `RADARR_API_KEY` | Download queue and the upcoming calendar. |
 | AdGuard Home | `ADGUARD_n_URL`, `ADGUARD_n_USER`, `ADGUARD_n_PASS` (n = 1..5) | Read-only API. |
-| Netflow (advanced) | `ENABLE_NETFLOW=1` | Per-container LAN / WAN traffic from conntrack. The exporter must run on the Docker host with `conntrack`, root / NET_ADMIN and `/var/run/docker.sock`. Leave it at `0` otherwise. |
+| Netflow (advanced) | `ENABLE_NETFLOW=1` | Measured throughput of Jellyfin streams (bytes actually sent to the client, from conntrack). The exporter must run on the Docker host with `conntrack`, root / NET_ADMIN and `/var/run/docker.sock`. Leave it at `0` otherwise. |
 | Editor lock | `EDIT_PASSWORD` | The page can't send this password yet, so setting it stops the editor from saving at all. |
 
 ### Freebox
@@ -113,20 +112,10 @@ All settings are environment variables. `homelab-live.env.example` lists every o
 
 The exporter never calls `/vpn/user/`, because that endpoint returns WireGuard private keys. VPN clients come from `/vpn/connection/` and the IP pool instead.
 
-## Prometheus and Grafana
+## Monitoring it
 
-Add a scrape job:
-
-```yaml
-scrape_configs:
-  - job_name: homelab-live
-    scrape_interval: 5s
-    static_configs:
-      - targets: ["<host>:9877"]
-```
-
-- **Metrics:** `jellyfin_*` and `plex_*` cover streams. `homelab_*` covers everything shown on the page: internet, LAN devices, Wi-Fi, ports, VPN, NAS host / containers / volumes / disks, Proxmox nodes and guests, torrents, downloads, AdGuard, streams by path, and alerts.
-- **Uptime Kuma:** point a keyword monitor at `/api/alerts`, looking for `"count": 0`.
+`GET /api/alerts` returns `{"status": "ok|warn|crit", "count": n, "alerts": [...]}`: point an Uptime Kuma keyword
+monitor at it, looking for `"count": 0`.
 
 ## Security notes
 
