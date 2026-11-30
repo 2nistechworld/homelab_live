@@ -3,13 +3,14 @@
 A live 3D map of a home network in the browser. Your devices sit on an isometric three.js scene, joined by the cables you draw, and the traffic moves along them as particles in real time:
 
 - what Jellyfin and Plex are streaming, and to which device (LAN, internet or VPN);
-- internet and Ethernet-port traffic, Wi-Fi devices with their signal, and VPN clients (Freebox);
+- internet and Ethernet-port traffic, Wi-Fi devices with their signal, and VPN clients (Freebox; UniFi, untested);
 - Proxmox VMs and LXC containers, with CPU, RAM and traffic;
 - NAS CPU, RAM, temperature, network card, disks and Docker containers (Glances);
 - torrents (Transmission), the Sonarr / Radarr download queue, and DNS stats (AdGuard Home);
 - alerts and 24 h history charts.
 
-Every integration is optional. Fill in the ones you have and the others are skipped.
+Every integration is optional: list the ones you have in `config.toml`. Each one is a small Python module, so adding
+your own router, NAS or service is one file ([guide](docs/integrations.md)).
 
 ![The 3D live view: Internet, Freebox, switch, NAS and Proxmox with traffic particles on the cables, a Jellyfin stream to a tablet, and status cards on the left](docs/screenshot.png)
 
@@ -22,10 +23,11 @@ Every integration is optional. Fill in the ones you have and the others are skip
 ## How it works
 
 ```
- Jellyfin  Plex  Freebox  Proxmox  Glances  Transmission  Sonarr/Radarr  AdGuard
-     \       \      |        |        |          |             /           /
-      +------ exporter.py (one Python process, standard library only) ----+
-                 | polls each service every few seconds
+ Jellyfin  Plex  Freebox/UniFi  Proxmox  Glances  Transmission  Sonarr/Radarr  AdGuard
+     \       \        |           |        |          |             /           /
+      +-- homelab/integrations/: one module per service, returning "roles" --+
+                 | exporter.py (one Python process, standard library only)
+                 | polls each integration listed in config.toml every few seconds
                  | keeps 24 h of 1-minute averages (history.json)
                  |
        http://<host>:9877
@@ -37,17 +39,18 @@ Every integration is optional. Fill in the ones you have and the others are skip
 ```
 
 - **One process does everything.** `exporter.py` collects the data and serves the page; the browser does the rendering. You don't need a database, a build step, or any pip packages.
-- **API keys stay on the server.** Credentials live only in the env file. The page never sees them: posters, for example, are proxied through `/api/poster/...`.
-- **The layout is yours to draw.** Click **Edit** in the page to add devices (server, NAS, Proxmox, LXC, VM, switch, router, Wi-Fi AP, PC…), drag them around, connect them with cables and set their roles (runs Jellyfin / Plex, internet gateway…).
+- **The page knows roles, not products.** An integration returns roles such as `gateway`, `lan_devices`, `hypervisor`, `host` or `media_server`; the page draws roles. A new integration needs no change to the page.
+- **API keys stay on the server.** Credentials live only in the env file; `config.toml` refers to them as `${VAR}`. The page never sees them: posters, for example, are proxied through `/api/poster/...`.
+- **The layout is yours to draw.** Click **Edit** in the page to add devices (server, NAS, Proxmox, LXC, VM, switch, router, Wi-Fi AP, PC…), drag them around, connect them with cables and set their roles (internet gateway, Internet…).
   - Streams follow the shortest path along your cables.
   - Save writes `topology.json` into the state directory. Delete that file to go back to the default layout, `viz/topology.json`.
-- **Services are matched to devices automatically.**
-  - A device gets the Glances / Transmission data when its details contain that service's IP. You can also tick "Metrics from Glances" in the editor.
-  - A hypervisor gets its Proxmox node. Its guests appear in its glass tray, matched by VMID, then by name.
+- **You choose which device shows which data.** Select a device in the editor and tick integrations under **Data from**: Jellyfin on the NAS, Transmission on a VM, UniFi on the router…
+  - Integrations you don't place are matched automatically: a server by its IP in a device's details, router integrations to the internet gateway, a hypervisor to the hypervisor device.
+  - A hypervisor's guests appear in its glass tray, matched by VMID, then by name.
 
 ## Requirements
 
-- Linux with Python 3 (tested with 3.13). No packages to install.
+- Linux with Python 3.11 or newer (tested with 3.13). No packages to install.
 - Network access from that machine to the services you want to show.
 - A browser with WebGL.
 
@@ -58,9 +61,12 @@ git clone https://github.com/2nistechworld/homelab_live.git
 cd homelab_live
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin homelab-live
 sudo mkdir -p /opt/homelab-live
-sudo cp -r exporter.py freebox_pair.py viz /opt/homelab-live/
-sudo install -m 600 homelab-live.env.example /etc/homelab-live.env
-sudo nano /etc/homelab-live.env          # fill in what you have (see Configuration)
+sudo cp -r exporter.py freebox_pair.py homelab viz /opt/homelab-live/
+sudo install -d /etc/homelab-live.d
+sudo install -m 640 -g homelab-live config.example.toml /etc/homelab-live.d/config.toml
+sudo install -m 640 -g homelab-live homelab-live.env.example /etc/homelab-live.env
+sudo nano /etc/homelab-live.d/config.toml   # keep the integrations you have (see Configuration)
+sudo nano /etc/homelab-live.env              # their passwords, tokens and API keys
 sudo cp deploy/homelab-live.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now homelab-live
@@ -69,14 +75,15 @@ sudo systemctl enable --now homelab-live
 Then open **http://&lt;host&gt;:9877/viz/**.
 
 - **Logs:** `journalctl -u homelab-live -f`
-- **After changing the env file:** `sudo systemctl restart homelab-live`
-- **To update:** run `git pull`, copy `exporter.py` and `viz/` to `/opt/homelab-live/` again, then restart.
+- **After changing the config or the env file:** `sudo systemctl restart homelab-live`. Mistakes are reported in the log.
+- **To update:** run `git pull`, copy `exporter.py`, `homelab/` and `viz/` to `/opt/homelab-live/` again (remove the old `homelab/` first), then restart.
 - **Saved data:** your layout and the 24 h history are kept in `/var/lib/homelab-live/` and survive updates.
 
 ## Install (Docker)
 
 ```sh
-cp homelab-live.env.example homelab-live.env   # fill it in
+cp config.example.toml config.toml              # keep the integrations you have
+cp homelab-live.env.example homelab-live.env   # their secrets
 docker compose up -d --build
 ```
 
@@ -84,30 +91,69 @@ The layout and history go to `./data`. The Docker files have not been tested yet
 
 ## Configuration
 
-All settings are environment variables. `homelab-live.env.example` lists every one of them with comments.
+Two files:
 
-| Integration | Variables | Notes |
+- **`/etc/homelab-live.d/config.toml`** lists the integrations to run and their settings. Start from
+  [`config.example.toml`](config.example.toml): every integration and setting is in it, with comments.
+- **`/etc/homelab-live.env`** holds the secrets. `config.toml` refers to them as `"${NAME}"`, so the config file can
+  be shared or kept in git without any credential in it.
+
+```toml
+[general]
+listen = "0.0.0.0:9877"
+interval = 5
+
+[[integration]]
+type = "jellyfin"
+url = "http://192.168.1.10:8096"
+api_key = "${JELLYFIN_API_KEY}"      # JELLYFIN_API_KEY=... in the env file
+
+[[integration]]
+type = "adguard"                     # the same type twice: give each an id
+id = "dns-primary"
+url = "http://192.168.1.2"
+user = "admin"
+password = "${ADGUARD_1_PASS}"
+```
+
+Any block also takes `name` (title in the page), `interval` (seconds) and `enabled = false`. A block with an unknown
+setting, a missing required setting or an unset `${VAR}` is skipped and explained in the log; the others keep running.
+
+| Type | Settings | Notes |
 |---|---|---|
-| General | `LISTEN` (default `0.0.0.0:9877`), `INTERVAL` (seconds, default 5), `LAN_CIDRS` | `LAN_CIDRS`: extra networks counted as LAN, e.g. your IPv6 prefix. |
-| Jellyfin | `JELLYFIN_URL`, `JELLYFIN_API_KEY` | Dashboard → API keys. |
-| Plex | `PLEX_URL`, `PLEX_TOKEN` | Plex reports each session's bitrate and whether it is LAN or WAN. |
-| Proxmox VE | `PVE_URL`, `PVE_TOKEN_ID` (`user@realm!name`), `PVE_TOKEN_SECRET`, `PVE_FINGERPRINT` | Use a read-only API token. The fingerprint is the SHA-256 of the node certificate; update it when Proxmox renews the certificate. Host traffic comes from the node RRD (1-minute averages). |
-| Glances | `GLANCES_URL` (e.g. `http://nas:61208`), `GLANCES_IFACE` (auto if empty), `TUNNEL_CONTAINER` | Run Glances in web-server mode (`glances -w`, REST API v4) on the NAS / Docker host. It provides host stats, disks, volumes and Docker containers. Bind-mount pools read-only into the Glances container to see their space. |
-| Freebox | `FREEBOX_HOST`, `FREEBOX_API_DOMAIN`, `FREEBOX_CA`, `FREEBOX_APP_ID`, `FREEBOX_APP_TOKEN` | See below. |
-| Transmission | `TRANSMISSION_URL` (`…/transmission/rpc`), `TRANSMISSION_USER`, `TRANSMISSION_PASS` | |
-| Sonarr / Radarr | `SONARR_URL`, `SONARR_API_KEY`, `RADARR_URL`, `RADARR_API_KEY` | Download queue and the upcoming calendar. |
-| AdGuard Home | `ADGUARD_n_URL`, `ADGUARD_n_USER`, `ADGUARD_n_PASS` (n = 1..5) | Read-only API. |
-| Netflow (advanced) | `ENABLE_NETFLOW=1` | Measured throughput of Jellyfin streams (bytes actually sent to the client, from conntrack). The exporter must run on the Docker host with `conntrack`, root / NET_ADMIN and `/var/run/docker.sock`. Leave it at `0` otherwise. |
-| Editor lock | `EDIT_PASSWORD` | The page can't send this password yet, so setting it stops the editor from saving at all. |
+| `jellyfin` | `url`, `api_key` | Dashboard → API keys. |
+| `plex` | `url`, `token` | Plex reports each session's bitrate and whether it is LAN or WAN. |
+| `proxmox` | `url`, `token_id` (`user@realm!name`), `token_secret`, `fingerprint` | Use a read-only API token. The fingerprint is the SHA-256 of the node certificate; update it when Proxmox renews the certificate. Host traffic comes from the node RRD (1-minute averages). |
+| `glances` | `url` (e.g. `http://nas:61208`), `iface` (auto if empty), `tunnel_container` | Run Glances in web-server mode (`glances -w`, REST API v4) on the NAS / Docker host. It provides host stats, disks, volumes and Docker containers. Bind-mount pools read-only into the Glances container to see their space. |
+| `freebox` | `host`, `api_domain`, `ca`, `app_id`, `app_token` | See below. |
+| `unifi` | `url`, `username`, `password`, `fingerprint`, `site`, `ports_of` | **Untested on real hardware** (written against the controller API, tested with a mock). Use a local "View only" admin. Get the fingerprint with `openssl s_client -connect <console>:443 </dev/null 2>/dev/null \| openssl x509 -noout -fingerprint -sha256`. |
+| `transmission` | `url` (`…/transmission/rpc`), `user`, `password` | |
+| `sonarr`, `radarr` | `url`, `api_key` | Download queue and the upcoming calendar. |
+| `adguard` | `url`, `user`, `password` | Read-only API. One block per instance. |
+| `netflow` | (none) | Measured throughput of Jellyfin streams (bytes actually sent to the client, from conntrack). The exporter must run on the Docker host with `conntrack`, root / NET_ADMIN and `/var/run/docker.sock`. |
+
+`[general]` takes `listen` (default `0.0.0.0:9877`), `interval` (seconds, default 5), `lan_cidrs` (extra networks
+counted as LAN, e.g. your IPv6 prefix) and `edit_password` (the page can't send it yet, so setting it stops the
+editor from saving at all).
+
+**Upgrading from an env-file-only install.** Without `config.toml`, the old environment variables still work. To
+switch, run `sudo python3 /opt/homelab-live/exporter.py migrate-env /etc/homelab-live.env`: it writes `config.toml`
+from your settings, leaves only the secrets in the env file (a backup is kept as `.pre-config`) and prints variable
+names, never values.
+
+### Writing an integration
+
+See [docs/integrations.md](docs/integrations.md) and the commented [template](docs/integration_template.py): a class
+with a `poll()` that returns roles, dropped into `homelab/integrations/`.
 
 ### Freebox
 
-1. **Set the address.** Put `FREEBOX_HOST` (the box's LAN IP) in the env file.
-2. **Set the API domain.** Open `http://<freebox>/api_version` and copy its `api_domain` value into `FREEBOX_API_DOMAIN`.
-3. **Save the certificate.** HTTPS to the box is checked against the *Freebox ECC Intermediate CA*. Save that certificate to the path in `FREEBOX_CA` (default `/etc/homelab-live.d/freebox-ca.pem`).
+1. **Set the address.** Add a `freebox` block to `config.toml` with `host` (the box's LAN IP).
+2. **Set the API domain.** Open `http://<freebox>/api_version` and copy its `api_domain` value into `api_domain`.
+3. **Save the certificate.** HTTPS to the box is checked against the *Freebox ECC Intermediate CA*. Save that certificate to the path in `ca` (default `/etc/homelab-live.d/freebox-ca.pem`).
    - Free publishes its CAs in the [Freebox OS SDK docs](https://dev.freebox.fr/sdk/os/).
    - You can also read it from the box: `openssl s_client -connect <freebox>:443 -showcerts`.
-4. **Pair the app.** Run `sudo python3 freebox_pair.py /etc/homelab-live.env` and approve the request on the Freebox screen. The token is written into the env file.
+4. **Pair the app.** Run `sudo python3 freebox_pair.py /etc/homelab-live.env` and approve the request on the Freebox screen. The token is written into the env file as `FREEBOX_APP_TOKEN`; add the `app_id` it prints and `app_token = "${FREEBOX_APP_TOKEN}"` to the block.
 5. **Trim permissions.** In Freebox OS → Access management, remove what the app doesn't need, then restart the service.
 
 The exporter never calls `/vpn/user/`, because that endpoint returns WireGuard private keys. VPN clients come from `/vpn/connection/` and the IP pool instead.
@@ -120,7 +166,7 @@ monitor at it, looking for `"count": 0`.
 ## Security notes
 
 - **No login.** Anyone who can reach port 9877 can see what is playing, the device list and the layout, and can edit the layout. Keep the port on your LAN, or put it behind a reverse proxy with authentication.
-- **Protect the env file.** Keep `/etc/homelab-live.env` at mode 600: it holds every API key.
+- **Protect the env file.** Keep `/etc/homelab-live.env` readable only by root and the service (mode 640, group `homelab-live`): it holds every API key.
 
 ## License
 

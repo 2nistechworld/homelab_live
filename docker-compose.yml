@@ -8,7 +8,8 @@ services:
       - "9877:9877"
     volumes:
       - ./data:/data
-      # Freebox CA, if you use the Freebox integration (set FREEBOX_CA=/certs/freebox-ca.pem)
+      - ./config.toml:/config/config.toml:ro
+      # Freebox CA, if you use the Freebox integration (ca = "/certs/freebox-ca.pem" in config.toml)
       # - ./freebox-ca.pem:/certs/freebox-ca.pem:ro
-    # For ENABLE_NETFLOW=1 instead: network_mode: host, cap_add: [NET_ADMIN],
+    # For the netflow integration instead: network_mode: host, cap_add: [NET_ADMIN],
     # and mount /var/run/docker.sock:/var/run/docker.sock:ro (drop the ports section).

@@ -269,6 +269,9 @@
   #editor .sec > b { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; font-weight: 600; }
   #editor label { display: grid; gap: 3px; font-size: 11.5px; color: var(--muted); }
   #editor label.cb { display: flex; gap: 7px; align-items: center; color: var(--text); font-size: 12.5px; }
+  #editor label.cb small { color: var(--muted); font-size: 11px; }
+  #f-src-wrap > b { display: block; margin-top: 6px; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; font-weight: 600; }
+  #f-src { display: grid; gap: 4px; margin-top: 4px; }
   #editor input[type=text], #editor select { width: 100%; background: rgba(255,255,255,.05); color: var(--text); border: 1px solid var(--line);
     border-radius: 7px; padding: 6px 8px; font: inherit; }
   #editor input[type=text]:focus, #editor select:focus { outline: none; border-color: #f2c14b; }
@@ -311,7 +314,7 @@
   <div class="stats">
     <div><b id="s-play">–</b><span>Playing</span></div>
     <div><b id="s-lan">–</b><span>LAN</span></div>
-    <div title="Streams to devices connected through the Freebox VPN"><b id="s-vpn" class="vpn">–</b><span>VPN</span></div>
+    <div title="Streams to devices connected through the VPN"><b id="s-vpn" class="vpn">–</b><span>VPN</span></div>
     <div><b id="s-wan">–</b><span>Internet</span></div>
     <div title="Total bitrate of the streams playing, in Mbps"><b id="s-mbps">–</b><span>Mbps</span></div>
   </div>
@@ -370,19 +373,19 @@
       </label>
     </div>
     <label>Runs inside <select id="f-host"></select></label>
-    <label id="f-pve-wrap">Proxmox node name <input type="text" id="f-pve" maxlength="64" placeholder="auto when there is one node"></label>
+    <label id="f-pve-wrap">Hypervisor node name <input type="text" id="f-pve" maxlength="64" placeholder="auto when there is one node"></label>
     <label id="f-vmid-wrap">VMID <input type="text" id="f-vmid" inputmode="numeric" maxlength="9" placeholder="matched by name if empty"></label>
-    <label class="cb"><input type="checkbox" data-role="jellyfin"> Runs Jellyfin</label>
-    <label class="cb"><input type="checkbox" data-role="plex"> Runs Plex</label>
     <label class="cb"><input type="checkbox" data-role="gateway"> Internet gateway (router)</label>
     <label class="cb"><input type="checkbox" data-role="internet"> Is the Internet</label>
     <label class="cb"><input type="checkbox" data-role="lan_attach"> LAN viewers connect here</label>
-    <label class="cb"><input type="checkbox" data-role="glances"> Metrics from Glances</label>
+    <div id="f-src-wrap"><b>Data from</b>
+      <div class="hint">Which integrations are drawn on this device. Each one goes on a single device.</div>
+      <div id="f-src"></div></div>
     <button class="danger" id="f-del">Delete device</button>
   </div>
 
   <div class="sec" id="ed-auto" hidden>
-    <b>Detected from Proxmox</b>
+    <b>Detected from the hypervisor</b>
     <div class="hint" id="a-info"></div>
     <button id="a-pin">Add to layout to rename or connect it</button>
   </div>
@@ -706,37 +709,52 @@ function route(from, to) {
 const topoGroup = new THREE.Group(); scene.add(topoGroup);
 let topo, nodes = {}, linkMeshes = [];
 const linkLabelEls = new Map();   // link -> its text label (CSS2DObject)
-let autoNodes = [], autoSig = '', pveLive = {}, hostLive = {}, openList = null;   // openList: host whose guest popup is shown   // Proxmox: auto-detected guests + live data by node id
+let autoNodes = [], autoSig = '', guestLive = {}, hvNodeLive = {}, openList = null;   // openList: host whose guest popup is shown   // Proxmox: auto-detected guests + live data by node id
 const allNodes = () => [...topo.nodes, ...autoNodes];
-let fbxId = null, fbxLive = null;   // Freebox: node (the gateway role) and latest data
+let gwId = null;   // node drawn as the gateway (topology role): the internet link, LAN devices, ports and VPN hang off it
+let gwLive = null, devLive = null, portLive = null;   // live roles: gateway, lan_devices (all sources merged), switch_ports
+const srcTitle = s => esc(s?.title || 'Source');
 const BAND = { '2d4g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz' };
-const fbxHost = ip => fbxLive?.hosts?.find(h => h.ips.includes(ip));
+const deviceAt = ip => devLive?.find(h => h.ips.includes(ip));
 const sigClass = d => d == null ? '' : d >= -67 ? 'ok' : d < -75 ? 'bad' : 'warn';
-const portOfMac = mac => fbxLive?.ports?.find(p => p.macs.includes(mac));
+const portOfMac = mac => portLive?.find(p => p.macs.includes(mac));
 const spd = v => v >= 1000 ? `${v / 1000} Gb/s` : `${v} Mb/s`;
-let adgLive = null;
+let dnsLive = null;
 const kfmt = n => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)}k` : String(n);
 // DNS activity of a device, summed over all its addresses (IPv4 + IPv6) and both AdGuard instances
 function dnsOf(h) {
-  const cl = adgLive?.clients; if (!cl || !h) return null;
+  const cl = dnsLive?.clients; if (!cl || !h) return null;
   let q = 0, b = 0; for (const a of new Set([...(h.addrs || []), ...h.ips])) { const c = cl[a]; if (c) { q += c.q; b += c.b; } }
   return q || b ? { q, b } : null;
 }
-const sinceTxt = () => adgLive?.blocked_since ? new Date(adgLive.blocked_since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+const sinceTxt = () => dnsLive?.blocked_since ? new Date(dnsLive.blocked_since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
 function connText(h) {
   const pt = h.conn !== 'wifi' && portOfMac(h.mac);
   if (pt) return `Ethernet · port ${pt.id}`;
   if (h.conn === 'wifi') return `Wi-Fi ${BAND[h.band] || h.band || ''} · ${h.signal} dBm`;
   return h.conn === 'ethernet' ? 'Ethernet' : (h.conn || '');
 }
-let trLive = null, trId = null;   // Transmission data and the node it runs on
-let glId = null, glLive = null;   // node that shows Glances metrics, and the latest Glances data
-function resolveGlances(st) {
-  glLive = st?.glances?.up ? st.glances : null;
-  if (!st?.glances) return null;
-  if (has(topo.glances)) return topo.glances;
-  const ip = st.glances.host?.ip;
-  return ip ? (topo.nodes.find(n => (n.sub || '').split(/[\s·,]+/).includes(ip))?.id ?? null) : null;
+let trLive = null, trId = null;   // torrents role and the node the client runs on
+let srvId = null, srvLive = null;   // node showing a server's host metrics, storage and containers, and their live data
+// "Data from": topo.sources maps a source id to the node it is drawn on (null = none). Sources not in it are placed
+// automatically: by the older layout roles, by the gateway role, or by their IP in a device's details.
+const srcById = id => lastState?.sources.find(s => s.id === id) || null;
+const DRAWN = ['media_server', 'gateway', 'lan_devices', 'switch_ports', 'vpn', 'host', 'storage', 'containers', 'remote_access', 'torrents', 'hypervisor'];
+const isDrawn = s => s.roles.some(r => DRAWN.includes(r));
+const nodeWithIp = ip => ip ? topo.nodes.find(n => (n.sub || '').split(/[\s·,]+/).includes(ip))?.id ?? null : null;
+const isPinned = sid => !!topo.sources && Object.hasOwn(topo.sources, sid);
+function autoNodeFor(s) {
+  const R = s.roles;
+  if (R.includes('media_server')) return topo.media_servers?.[s.kind] ?? null;
+  if (R.includes('host')) return (has(topo.glances) ? topo.glances : null) ?? nodeWithIp(srvLive?.source === s.id ? srvLive.host?.ip : null);
+  if (R.includes('torrents')) return nodeWithIp(trLive?.source === s.id ? trLive.ip : null) ?? srvId;
+  if (R.includes('hypervisor')) return topo.nodes.find(n => n.kind === 'hypervisor' && !hostOf(n))?.id ?? null;
+  if (R.some(r => ['gateway', 'lan_devices', 'switch_ports', 'vpn', 'dns'].includes(r))) return topo.gateway ?? null;
+  return null;
+}
+function nodeFor(sid) {
+  const id = isPinned(sid) ? topo.sources[sid] : (s => s ? autoNodeFor(s) : null)(srcById(sid));
+  return has(id) ? id : null;
 }
 const findNode = id => topo.nodes.find(n => n.id === id) || autoNodes.find(n => n.id === id);
 const selRing = new THREE.Mesh(new THREE.RingGeometry(2.3, 2.55, 48), new THREE.MeshBasicMaterial({ color: 0xf2c14b, transparent: true, opacity: .9 }));
@@ -751,30 +769,31 @@ async function loadTopology() {
 const fmtRate = b => b < 1e3 ? '0' : b < 1e6 ? `${(b / 1e3).toFixed(0)} kb/s` : `${(b / 1e6).toFixed(1)} Mb/s`;
 const gb = b => (b / 1073741824).toFixed(b < 10737418240 ? 1 : 0);
 function nodeLabelHTML(n) {
-  const g = pveLive[n.id], h = hostLive[n.id];
+  const g = guestLive[n.id], h = hvNodeLive[n.id];
   let sub = n.sub, live = '';
   if (g) {
     sub ||= `${g.type === 'qemu' ? 'VM' : 'LXC'} ${g.vmid}${g.ips?.length ? ' · ' + g.ips[0] : ''}`;
     live = g.status !== 'running' ? `<span class="live off">${esc(g.status)}</span>`
       : `<span class="live">↓${fmtRate(g.rx_bps)} ↑${fmtRate(g.tx_bps)} · ${(g.cpu * 100).toFixed(0)}% CPU · ${gb(g.mem)} GB</span>`;
   }
-  if (n.id === glId && glLive) {
-    const H = glLive.host, nic = H.nic;
+  if (n.id === srvId && srvLive) {
+    const H = srvLive.host, nic = H.nic;
     live = `<span class="live">CPU ${H.cpu.toFixed(0)}% · RAM ${gb(H.mem_used)}/${gb(H.mem_total)} GB${H.temp != null ? ` · ${H.temp.toFixed(0)}°C` : ''}</span>`
       + (nic ? `<span class="live more">${esc(nic.name)} ↓${fmtRate(nic.rx_bps)} ↑${fmtRate(nic.tx_bps)}</span>` : '')
       + (trLive && trId === n.id ? `<span class="live tr more">Torrents ↓${fmtRate(trLive.dl_bps)} ↑${fmtRate(trLive.ul_bps)} · ${trLive.seeding} seeding</span>` : '')
-      + (glLive.tunnel ? `<span class="live more" style="color:#ff6fae">Remote access ${glLive.tunnel.running ? `↓${fmtRate(glLive.tunnel.rx_bps)} ↑${fmtRate(glLive.tunnel.tx_bps)}` : esc(glLive.tunnel.status)}</span>` : '')
-      + `<span class="tip more">${openList === n.id ? 'click to hide' : `click for storage, torrents & ${glLive.containers.length} containers`}</span>`;
-  } else if (n.id === glId) live = '<span class="live off">Glances unreachable</span>';
+      + (srvLive.tunnel ? `<span class="live more" style="color:#ff6fae">Remote access ${srvLive.tunnel.running ? `↓${fmtRate(srvLive.tunnel.rx_bps)} ↑${fmtRate(srvLive.tunnel.tx_bps)}` : esc(srvLive.tunnel.status)}</span>` : '')
+      + `<span class="tip more">${openList === n.id ? 'click to hide' : `click for storage, torrents & ${srvLive.containers.length} containers`}</span>`;
+  } else if (n.id === srvId) live = `<span class="live off">${srcTitle(lastState?.cfg.server)} unreachable</span>`;
   const bw = b => b >= 1e9 ? `${+(b / 1e9).toFixed(1)} Gb` : `${(b / 1e6).toFixed(0)} Mb`;
-  if (n.id === fbxId && fbxLive) {
-    const c = fbxLive.connection, sy = fbxLive.system || {};
+  if (n.id === gwId && gwLive) {
+    const c = gwLive, sy = gwLive.system || {};
     const t = Math.max(...(sy.sensors || []).map(x => x.value)), fan = sy.fans?.[0]?.value;
-    live = `<span class="live">${c.state === 'up' ? (c.media === 'ftth' ? 'Fibre' : 'Internet') : 'Internet ' + esc(c.state)} ↓${fmtRate(c.rx_bps)} ↑${fmtRate(c.tx_bps)}</span><span class="live more">line ${bw(c.bw_down)} / ${bw(c.bw_up)}</span>`
-      + `<span class="live more">${isFinite(t) ? t + '°C' : ''}${fan ? ` · fan ${fan} rpm` : ''} · ${fbxLive.hosts?.length ?? '?'} devices online</span>`
-      + (fbxLive.vpn?.conns?.length ? `<span class="live more" style="color:#ffd166">VPN: ${fbxLive.vpn.conns.map(c => esc(c.user)).join(', ')}</span>` : '')
+    live = `<span class="live">${c.state === 'up' ? (c.media === 'ftth' ? 'Fibre' : 'Internet') : 'Internet ' + esc(c.state)} ↓${fmtRate(c.rx_bps)} ↑${fmtRate(c.tx_bps)}</span>${c.bw_down && c.bw_up ? `<span class="live more">line ${bw(c.bw_down)} / ${bw(c.bw_up)}</span>` : ''}`
+      + `<span class="live more">${isFinite(t) ? t + '°C' : ''}${fan ? ` · fan ${fan} rpm` : ''} · ${devLive?.length ?? '?'} devices online</span>`
+      + (vpnLive?.conns?.length ? `<span class="live more" style="color:#ffd166">VPN: ${vpnLive.conns.map(c => esc(c.user)).join(', ')}</span>` : '')
       + `<span class="tip more">${openList === n.id ? 'click to hide' : 'click for ports & devices'}</span>`;
-  } else if (n.id === fbxId) live = '<span class="live off">Freebox API unreachable</span>';
+  } else if (n.id === gwId) live = `<span class="live off">${srcTitle(lastState?.cfg.gateway)} unreachable</span>`;
+  if (trLive && trId === n.id && n.id !== srvId) live += `<span class="live tr more">Torrents ↓${fmtRate(trLive.dl_bps)} ↑${fmtRate(trLive.ul_bps)} · ${trLive.seeding} seeding</span><span class="tip more">${openList === n.id ? 'click to hide' : 'click for torrents & downloads'}</span>`;
   if (h) live = `<span class="live">${esc(h.node)} · CPU ${(h.cpu * 100).toFixed(0)}% · RAM ${gb(h.mem)}/${gb(h.maxmem)} GB</span>`;
   if (allNodes().some(k => k.host === n.id)) live += `<span class="tip more">${openList === n.id ? 'click to hide' : 'click for containers & VMs'}</span>`;
   // guests inside a host: just a small name tag; their details are listed under the host's label
@@ -790,13 +809,13 @@ function volumeBarsHTML(st, compact) {
     <div class="vbar"><i class="${fillClass(v.percent)}" style="width:${Math.min(100, v.percent).toFixed(1)}%"></i><em>${v.percent.toFixed(0)}%</em></div></div>`).join('');
 }
 function storageHTML() {
-  const st = glLive?.storage; if (!st?.volumes?.length) return '';
+  const st = srvLive?.storage; if (!st?.volumes?.length) return '';
   const busy = (st.disks || []).filter(d => d.read_bps + d.write_bps >= 8e3);
   const [r, w] = diskTotals(st);
   return `<div class="stor"><div class="grp">Storage</div>${volumeBarsHTML(st)}
     <div class="dk">Disks: read ${fmtRate(r)} · write ${fmtRate(w)}${busy.length ? ' — busy: ' + busy.map(d => `${esc(d.name)} ↓${fmtRate(d.read_bps)} ↑${fmtRate(d.write_bps)}`).join(', ') : ''}</div></div>`;
 }
-let dlLive = null;
+let queueLive = null;   // media_manager download queues, merged
 const etaText = s => s == null || s < 0 ? '' : s < 60 ? `${s}s` : s < 3600 ? `${Math.round(s / 60)} min` : s < 86400 ? `${Math.floor(s / 3600)}h ${Math.round(s % 3600 / 60)}m` : `${Math.floor(s / 86400)}d ${Math.floor(s % 86400 / 3600)}h`;
 const dlStalled = d => /paused|warning|failed|stalled/i.test(d.status) || (d.status === 'downloading' && !d.timeleft && d.progress < 1);
 // Sonarr/Radarr "timeleft" is a .NET TimeSpan string: "[d.]hh:mm:ss"
@@ -819,8 +838,8 @@ function downloadCardHTML(d) {
     <div>${(d.progress * 100).toFixed(0)}% · ${dlStatus(d)}</div><div>${d.app === 'sonarr' ? 'Sonarr' : 'Radarr'}</div></div></div>`;
 }
 function downloadsHTML() {
-  const ds = dlLive?.items || []; if (!ds.length) return '';
-  return `<div class="stor"><div class="grp">Downloads (Sonarr / Radarr) · ${ds.length}</div>${ds.slice(0, 10).map(d => `<div class="dli ${dlStalled(d) ? 'stalled' : ''}">${posterImg(d)}<div>
+  const ds = queueLive || []; if (!ds.length) return '';
+  return `<div class="stor"><div class="grp">Downloads · ${ds.length}</div>${ds.slice(0, 10).map(d => `<div class="dli ${dlStalled(d) ? 'stalled' : ''}">${posterImg(d)}<div>
     <div class="t">${dlTitle(d)}</div><div>${esc(d.episode || d.release)}</div>
     <div class="bar"><i style="width:${(d.progress * 100).toFixed(1)}%"></i></div>
     <div>${(d.progress * 100).toFixed(1)}% of ${tb(d.size)} · ${dlStatus(d)}${d.warnings?.length ? ` · <span style="color:#e8b23a">${esc(d.warnings[0])}</span>` : ''}</div></div></div>`).join('')}</div>`;
@@ -829,15 +848,15 @@ function torrentHTML() {
   const t = trLive; if (!t) return '';
   const rows = t.torrents.slice(0, 8).map(x => `<div><i class="dot ${x.status === 'downloading' ? 'warn' : 'ok'}"></i><em>${(x.pct * 100).toFixed(0)}%</em><b class="nm" title="${esc(x.name)}">${esc(x.name)}</b>
     <em>${esc(x.status)} · ${x.peers} peers</em><span class="tr">↓${fmtRate(x.dl_bps)} ↑${fmtRate(x.ul_bps)}</span></div>`).join('');
-  return `<div class="stor"><div class="grp">Torrents (Transmission, via VPN)</div>
+  return `<div class="stor"><div class="grp">Torrents · ${srcTitle(lastState?.cfg.torrents)}</div>
     <div class="dk" style="margin-bottom:6px"><span class="tr">↓${fmtRate(t.dl_bps)} ↑${fmtRate(t.ul_bps)}</span> · ${t.total} torrents: ${t.seeding} seeding, ${t.downloading} downloading, ${t.stopped} stopped${t.errors ? ` · <span style="color:#ff8b8e">${t.errors} with errors</span>` : ''}</div>
     ${rows ? `<div class="gl">${rows}</div>` : '<div class="dk">No torrent transferring right now.</div>'}</div>`;
 }
 function containerListHTML() {
-  if (!glLive) return '';
+  if (!srvLive) return '';
   const up = c => /running|healthy|starting|unhealthy/.test(c.status);
   const act = c => (c.rx_bps || 0) + (c.tx_bps || 0) + c.cpu * 1e5;   // busiest first
-  const run = glLive.containers.filter(up).sort((a, b) => act(b) - act(a)), off = glLive.containers.filter(c => !up(c));
+  const run = srvLive.containers.filter(up).sort((a, b) => act(b) - act(a)), off = srvLive.containers.filter(c => !up(c));
   const MAX = 14, shown = run.slice(0, MAX);
   const row = c => `<div><i class="dot ${c.status === 'unhealthy' ? 'bad' : 'ok'}"></i><em>${c.status === 'healthy' ? '♥' : ''}</em><b>${esc(c.name)}</b>
     <em>${c.host_net ? 'host net' : `↓${fmtRate(c.rx_bps || 0)} ↑${fmtRate(c.tx_bps || 0)}`}</em>
@@ -847,31 +866,31 @@ function containerListHTML() {
   return `<div class="gl"><div class="hd"><i></i><em></em><b>${run.length} running</b><em>network</em><span>CPU · RAM</span></div>${shown.map(row).join('')}${more}${offRow}</div>`;
 }
 function deviceListHTML() {
-  if (!fbxLive?.hosts) return '';
+  if (!devLive) return '';
   const act = h => h.down_bps + h.up_bps;
-  const hs = [...fbxLive.hosts].sort((a, b) => act(b) - act(a) || a.name.localeCompare(b.name));
+  const hs = [...devLive].sort((a, b) => act(b) - act(a) || a.name.localeCompare(b.name));
   const MAX = 18, shown = hs.slice(0, MAX);
   const link = h => h.conn === 'wifi' ? `${BAND[h.band] || h.band || 'Wi-Fi'} ${h.signal} dBm` : portOfMac(h.mac) ? `Ethernet port ${portOfMac(h.mac).id}` : h.conn === 'ethernet' ? 'Ethernet' : '';
   const row = h => `<div><i class="dot ${h.conn === 'wifi' ? sigClass(h.signal) : 'ok'}"></i><em>${esc(h.ips[0] || '')}</em><b class="nm" title="${esc(h.name || h.mac)}">${esc(h.name || h.mac)}</b>
     <em>${esc(link(h))}</em><span>${act(h) >= 1e3 ? `↓${fmtRate(h.down_bps)} ↑${fmtRate(h.up_bps)}` : ''}${(d => d ? `<em style="margin-left:6px" title="DNS queries in 24 h · blocked since ${sinceTxt()}">${kfmt(d.q)} DNS${d.b ? ` · <span style="color:#ff8b8e">${d.b} blk</span>` : ''}</em>` : '')(dnsOf(h))}</span></div>`;
   const more = hs.length > MAX ? `<div class="offrow"><i class="dot"></i><span class="off">+ ${hs.length - MAX} more, idle: ${hs.slice(MAX).map(h => esc(h.name || h.mac)).join(', ')}</span></div>` : '';
-  const ports = (fbxLive.ports || []).map(p => `<div><i class="dot ${p.link === 'up' ? 'ok' : ''}"></i><em>port ${p.id}</em><b>${esc(p.name)}</b>
+  const ports = (portLive || []).map(p => `<div><i class="dot ${p.link === 'up' ? 'ok' : ''}"></i><em>port ${p.id}</em><b>${esc(p.name)}</b>
     <em>${p.link === 'up' ? `${spd(+p.speed)} ${esc(p.duplex)}` : 'no link'}</em><span>${p.link === 'up' ? `${p.macs.length} devices · ↓${fmtRate(p.tx_bps)} ↑${fmtRate(p.rx_bps)}` : ''}</span></div>`).join('');
   const portHd = ports ? `<div class="hd"><i></i><em></em><b>Ethernet ports</b><em>link</em><span>behind it · traffic</span></div>${ports}<div class="offrow"><i></i><span></span></div>` : '';
   return `<div class="gl">${portHd}<div class="hd"><i></i><em>IP</em><b>${hs.length} online</b><em>Wi-Fi / wired</em><span>traffic</span></div>${shown.map(row).join('')}${more}</div>`;
 }
-function nasChartsHTML() {
+function srvChartsHTML() {
   const body = `${chart('CPU & RAM', 'p-nas', [{ key: 'nas_cpu', color: C_CPU, label: 'CPU' }, { key: 'nas_mem', color: C_MEM, label: 'RAM' }], { max: 100, fmt: fmtPct })}
     ${chart('Temperature', 'p-temp', [{ key: 'nas_temp', color: '#e8b23a', label: 'CPU' }], { fmt: fmtDeg })}
     ${chart('Network card', 'p-nic', [{ key: 'nas_tx', color: C_UP, label: 'out' }, { key: 'nas_rx', color: C_DOWN, label: 'in' }])}
     ${chart('Disks', 'p-disk', [{ key: 'disk_r', color: '#5fd4c0', label: 'read' }, { key: 'disk_w', color: '#e8b23a', label: 'write' }])}
-    ${chart('Remote access (Pangolin tunnel)', 'p-tun', [{ key: 'tun_tx', color: '#ff6fae', label: 'to visitors' }, { key: 'tun_rx', color: '#ffc2dc', label: 'from visitors' }])}
+    ${chart('Remote access tunnel', 'p-tun', [{ key: 'tun_tx', color: '#ff6fae', label: 'to visitors' }, { key: 'tun_rx', color: '#ffc2dc', label: 'from visitors' }])}
     ${chart('Torrents', 'p-tr', [{ key: 'tr_ul', color: C_TR, label: 'up' }, { key: 'tr_dl', color: '#e3c8fb', label: 'down' }])}
-    ${chart('Plex + Jellyfin streams', 'p-str', [{ key: 'streams_bps', color: '#f08a4b', label: 'streams' }])}`;
+    ${chart('Media streams', 'p-str', [{ key: 'streams_bps', color: '#f08a4b', label: 'streams' }])}`;
   return body.trim() ? `<div class="stor"><div class="grp">Last 24 hours</div>${body}</div>` : '';
 }
 function vpnHTML() {
-  const v = fbxLive?.vpn; if (!v?.servers?.length) return '';
+  const v = vpnLive; if (!v?.servers?.length) return '';
   const on = v.servers.filter(x => x.state === 'started');
   const byUser = new Map(v.conns.map(c => [c.user, c]));
   const users = [...v.users].sort((a, b) => !!byUser.get(b.login) - !!byUser.get(a.login) || a.login.localeCompare(b.login));
@@ -886,14 +905,14 @@ function vpnHTML() {
     </div></div>`;
 }
 function dnsHTML() {
-  const a = adgLive; if (!a) return '';
+  const a = dnsLive; if (!a) return '';
   const pct = a.queries ? a.blocked / a.queries * 100 : 0;
-  const name = ip => { const h = fbxLive?.hosts?.find(h => (h.addrs || h.ips).includes(ip)); return h ? h.name || ip : ip; };
+  const name = ip => { const h = devLive?.find(h => (h.addrs || h.ips).includes(ip)); return h ? h.name || ip : ip; };
   const busiest = Object.entries(a.clients).sort((x, y) => y[1].q - x[1].q).slice(0, 6);
   const blockers = Object.entries(a.clients).filter(([, c]) => c.b).sort((x, y) => y[1].b - x[1].b).slice(0, 5);
   // the same device can show up under several addresses: merge rows by name
   const merge = rows => { const m = new Map(); for (const [ip, c] of rows) { const n = name(ip), o = m.get(n) || { q: 0, b: 0 }; o.q += c.q; o.b += c.b; m.set(n, o); } return [...m]; };
-  return `<div class="stor"><div class="grp">DNS · AdGuard Home</div>
+  return `<div class="stor"><div class="grp">DNS · ${[...new Set(dnsLive.instances.map(i => i.title))].map(esc).join(', ')}</div>
     <div class="dk" style="margin-bottom:4px">${a.instances.map(i => `<span title="${esc(i.version || '')}"><i class="dot ${i.up ? (i.protection ? 'ok' : 'warn') : 'bad'}" style="width:7px;height:7px;box-shadow:none"></i> ${esc(i.host)} ${i.up ? (i.protection ? `${i.avg_ms} ms` : 'protection OFF') : 'unreachable'}</span>`).join(' &nbsp; ')}</div>
     <div class="dk"><b style="color:var(--text)">${kfmt(a.queries)}</b> queries in 24 h · <b style="color:#ff8b8e">${kfmt(a.blocked)}</b> blocked (${pct.toFixed(1)}%)</div>
     ${spark('p-dns', [{ key: 'dns_q', color: '#5fd4c0', label: 'queries' }, { key: 'dns_blocked', color: '#ef5b5b', label: 'blocked' }], { h: 40, fmt: v => `${kfmt(Math.round(v))}/h`, gap: 4000 })}
@@ -905,16 +924,21 @@ function dnsHTML() {
       ${merge(blockers).map(([n, c]) => `<div><i class="dot warn"></i><em></em><b class="nm">${esc(n)}</b><em>${c.b}</em><span></span></div>`).join('')}` : ''}
     </div><div class="dk">* blocked counts from the recent query log, since ${sinceTxt()}</div></div>`;
 }
-function fbxChartsHTML() {
+function gwChartsHTML() {
   return `<div class="stor">${chart('Internet · last 24 hours', 'p-inet', [{ key: 'inet_down', color: C_DOWN, label: 'down' }, { key: 'inet_up', color: C_UP, label: 'up' }], { h: 60 })}</div>`;
 }
-const popupHTML = n => n.id === glId ? nasChartsHTML() + storageHTML() + (trId === n.id ? downloadsHTML() + torrentHTML() : '') + containerListHTML() : n.id === fbxId ? fbxChartsHTML() + vpnHTML() + dnsHTML() + deviceListHTML() : (hostLive[n.id] ? `<div class="stor">${chart('CPU & RAM · last 24 hours', 'p-pve', [{ key: 'pve_cpu', color: C_CPU, label: 'CPU' }, { key: 'pve_mem', color: C_MEM, label: 'RAM' }], { max: 100, fmt: fmtPct })}</div>` : '') + guestListHTML(n);
+// a device's details panel: the sections of every source drawn on it
+const popupHTML = n => (n.id === srvId ? srvChartsHTML() + storageHTML() : '')
+  + (n.id === trId ? downloadsHTML() + torrentHTML() : '')
+  + (n.id === srvId ? containerListHTML() : '')
+  + (n.id === gwId ? gwChartsHTML() + vpnHTML() + dnsHTML() + deviceListHTML() : '')
+  + (n.id !== srvId && n.id !== gwId ? (hvNodeLive[n.id] ? `<div class="stor">${chart('CPU & RAM · last 24 hours', 'p-pve', [{ key: 'pve_cpu', color: C_CPU, label: 'CPU' }, { key: 'pve_mem', color: C_MEM, label: 'RAM' }], { max: 100, fmt: fmtPct })}</div>` : '') + guestListHTML(n) : '');
 function guestListHTML(n) {
   const kids = allNodes().filter(k => k.host === n.id);
-  const isOff = k => pveLive[k.id] && pveLive[k.id].status !== 'running';
+  const isOff = k => guestLive[k.id] && guestLive[k.id].status !== 'running';
   const off = kids.filter(isOff);
   const rows = kids.filter(k => !isOff(k)).map(k => {
-    const kg = pveLive[k.id], on = kg?.status === 'running';
+    const kg = guestLive[k.id], on = kg?.status === 'running';
     const what = kg ? (kg.type === 'qemu' ? 'VM' : 'LXC') : (KINDS[k.kind] || k.kind);
     const stat = !kg ? (k.sub ? esc(k.sub) : '') : !on ? esc(kg.status)
       : `↓${fmtRate(kg.rx_bps)} ↑${fmtRate(kg.tx_bps)} · ${(kg.cpu * 100).toFixed(0)}% CPU · ${gb(kg.mem)} GB`;
@@ -929,7 +953,7 @@ function buildTopology() {
   leds.length = 0; nodes = {}; linkMeshes = []; linkLabelEls.clear();
   const guests = {}, all = allNodes();
 
-  const vm = n => pveLive[n.id]?.vmid ?? n.vmid ?? 1e9;
+  const vm = n => guestLive[n.id]?.vmid ?? n.vmid ?? 1e9;
   const ordered = [...all.filter(n => !hostOf(n)), ...all.filter(n => hostOf(n)).sort((a, b) => vm(a) - vm(b))];
   for (const n of ordered) if (hostOf(n)) (guests[n.host] ||= []).push(n.id);
   for (const n of ordered) {
@@ -945,7 +969,7 @@ function buildTopology() {
     }
     const lab = label(nodeLabelHTML(n), hostOf(n) ? 'node-label guest' : 'node-label', g.userData.labelY);
     g.add(lab); g.userData.labelEl = lab.element; g.userData.nodeId = n.id;
-    g.userData.hasPopup = !!guests[n.id] || n.id === glId || n.id === fbxId;   // click opens the details panel
+    g.userData.hasPopup = !!guests[n.id] || n.id === srvId || n.id === gwId || (n.id === trId && !!trLive);   // click opens the details panel
     nodes[n.id] = g; topoGroup.add(g);
   }
   topo.links.forEach((l, i) => {
@@ -985,14 +1009,14 @@ function slotPos(scope, i) {
 }
 
 function measuredHTML(s) {
-  const c = glLive?.containers.find(c => c.name.toLowerCase() === s.app);
+  const c = srvLive?.containers.find(c => c.name.toLowerCase() === s.app);
   if (!c || c.host_net || c.tx_bps == null) return '';
   const n = (lastState?.streams || []).filter(x => x.app === s.app && !x.paused).length;
   return `<div class="dv">measured <b>${fmtRate(c.tx_bps)}</b> ${n > 1 ? `(${s.app} container, ${n} streams)` : `from the ${s.app} container`}</div>`;
 }
 function deviceHTML(ip) {
-  const h = fbxHost(ip);
-  const v = !h && (fbxLive?.vpn?.conns || []).find(c => c.local_ip === ip);
+  const h = deviceAt(ip);
+  const v = !h && (vpnLive?.conns || []).find(c => c.local_ip === ip);
   if (v) return `<b>${esc(v.user)}</b> · ${esc(ip)}<br><span style="color:#ffd166">VPN</span> (${esc(v.vpn || '')}) from ${esc(v.src_ip || '?')}`;
   if (!h) return esc(ip);
   const w = h.conn === 'wifi' ? `<br><i class="dot ${sigClass(h.signal)}" style="width:6px;height:6px;box-shadow:none"></i> ${esc(connText(h))}${h.phy_down_mbps ? `, ${h.phy_down_mbps.toFixed(0)} Mb/s link` : ''}` : h.conn === 'ethernet' ? ' · Ethernet' : '';
@@ -1093,13 +1117,13 @@ function addStream(s) {
 
   // where the client hangs off, and the route the stream takes through the drawn cables
   const hub = scope === 'wan' ? (has(topo.internet) ? topo.internet : lanHub()) : lanHub();
-  const origin = has(topo.media_servers[s.app]) ? topo.media_servers[s.app] : null;
+  const origin = nodeFor(s.source);
   let hops = origin && hub ? route(origin, hub) : null;
   if (!hops) hops = [origin, scope === 'wan' ? topo.gateway : null, hub].filter((id, i, a) => has(id) && a.indexOf(id) === i);
   const access = hub && !wd && !vd ? cable(arc(portOf(hub), cPort, 1.0), C.cable, .045, .8) : null;
-  if (wd && has(fbxId) && hops[hops.length - 1] !== fbxId) { const r = origin && route(origin, fbxId); if (r) hops = r; }
+  if (wd && has(gwId) && hops[hops.length - 1] !== gwId) { const r = origin && route(origin, gwId); if (r) hops = r; }
   if (vd) {   // through the tunnel: media server -> Freebox -> Internet -> VPN client
-    hops = (origin && has(fbxId) && route(origin, fbxId)) || [origin, fbxId].filter(has);
+    hops = (origin && has(gwId) && route(origin, gwId)) || [origin, gwId].filter(has);
     if (has(topo.internet)) hops.push(topo.internet);
   }
   const pts = hops.map(portOf); pts.push(cPort);
@@ -1298,9 +1322,9 @@ const wifiEffectiveMode = total => prefs.wifiMode === 'all' || (prefs.wifiMode =
 // place visible Wi-Fi clients on compact concentric semicircle arcs around the gateway, facing away from the rest of the network
 function buildWifi(list, idleCount = 0) {
   clearWifi();
-  const hub = fbxId && nodes[fbxId];
+  const hub = gwId && nodes[gwId];
   if (!hub || (!list.length && !idleCount)) { syncZones(); return; }
-  const others = Object.entries(nodes).filter(([id, g]) => id !== fbxId && !g.userData.guest).map(([, g]) => g.position);
+  const others = Object.entries(nodes).filter(([id, g]) => id !== gwId && !g.userData.guest).map(([, g]) => g.position);
   const totalSlots = list.length + (idleCount > 0 ? 1 : 0);
   const ringSlots = (baseAngle, n) => {
     const pts = [];
@@ -1332,7 +1356,7 @@ function buildWifi(list, idleCount = 0) {
     lab.position.y = (g.userData.labelY + .2);
     g.userData.wifiMac = h.mac;
     wifiGroup.add(g);
-    const from = portOf(fbxId), to = g.position.clone().add(new THREE.Vector3(0, .3, 0));
+    const from = portOf(gwId), to = g.position.clone().add(new THREE.Vector3(0, .3, 0));
     const pts = arc(from, to, 1.5).getPoints(32);
     const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
       new THREE.LineDashedMaterial({ color: SIGCOL[sigClass(h.signal)], dashSize: .25, gapSize: .2, transparent: true, opacity: .55 }));
@@ -1352,7 +1376,7 @@ function buildWifi(list, idleCount = 0) {
     wifiSummaryObj.position.copy(sp).setY(.6);
     wifiSummaryObj.center.set(.5, .5);
     wifiGroup.add(wifiSummaryObj);
-    const pts = arc(portOf(fbxId), sp.clone().setY(.3), 1.1).getPoints(24);
+    const pts = arc(portOf(gwId), sp.clone().setY(.3), 1.1).getPoints(24);
     wifiSummaryLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
       new THREE.LineDashedMaterial({ color: 0x3fcf8e, dashSize: .2, gapSize: .25, transparent: true, opacity: .35 }));
     wifiSummaryLine.computeLineDistances(); scene.add(wifiSummaryLine);
@@ -1362,7 +1386,7 @@ function buildWifi(list, idleCount = 0) {
 }
 // called on every poll: rebuild when the set of visible devices changes, otherwise refresh labels, colours and traffic
 function syncWifi() {
-  const all = fbxId ? (fbxLive?.hosts || []).filter(h => h.conn === 'wifi').sort((a, b) => a.name.localeCompare(b.name)) : [];
+  const all = gwId ? (devLive || []).filter(h => h.conn === 'wifi').sort((a, b) => a.name.localeCompare(b.name)) : [];
   const streamingIps = new Set([...streams.values()].map(o => o.s.remote_ip));
   for (const s of lastState?.streams || []) if (s.remote_ip) streamingIps.add(s.remote_ip);
   const mode = wifiEffectiveMode(all.length);
@@ -1376,7 +1400,7 @@ function syncWifi() {
     wb.textContent = mode === 'active' ? `Wi-Fi ${list.length}/${all.length}` : `Wi-Fi All (${all.length})`;
     wb.classList.toggle('on', mode === 'all');
   }
-  const sig = fbxId + '|' + mode + '|' + idleCount + '|' + list.map(h => h.mac).sort().join(',');
+  const sig = gwId + '|' + mode + '|' + idleCount + '|' + list.map(h => h.mac).sort().join(',');
   if (sig !== wifiSig) { wifiSig = sig; buildWifi(list, idleCount); for (const o of [...streams.values()]) removeStream(o); if (lastState) applyState(lastState); }
   for (const h of list) {
     const w = wifiDevs.get(h.mac); if (!w) continue;
@@ -1390,7 +1414,7 @@ function syncWifi() {
     if (f && (mbps < .02 || f.out !== down)) { removeFlow(f); gflows.delete(key); f = null; }
     if (mbps < .02) continue;
     if (!f) {
-      const a = portOf(fbxId);
+      const a = portOf(gwId);
       f = makeFlow(new THREE.CurvePath(), 0x00c9a0); f.path.add(down ? arc(a, w.to, 1.5) : arc(w.to, a, 1.5)); f.len = f.path.getLength();
       f.out = down; gflows.set(key, f);
     }
@@ -1411,7 +1435,7 @@ function clearVpn() {
 }
 function buildVpn(list) {
   clearVpn();
-  const hub = topo.internet && nodes[topo.internet], gw = fbxId && nodes[fbxId];
+  const hub = topo.internet && nodes[topo.internet], gw = gwId && nodes[gwId];
   if (!hub || !gw || !list.length) return;
   const others = [...Object.values(nodes), ...wifiGroup.children].filter(g => g !== hub).map(g => g.position);
   const SP = 4, cells = a => {
@@ -1442,9 +1466,9 @@ function buildVpn(list) {
   syncZones();
 }
 function syncVpn() {
-  const v = fbxLive?.vpn; vpnLive = v || null;
+  const v = vpnLive;
   const list = (v?.conns || []).filter(c => c.auth).sort((a, b) => a.user.localeCompare(b.user));
-  const sig = fbxId + '|' + topo.internet + '|' + list.map(c => c.user).join(',');
+  const sig = gwId + '|' + topo.internet + '|' + list.map(c => c.user).join(',');
   if (sig !== vpnSig) {   // streams of VPN clients hang off the VPN device: re-place them on the new devices
     vpnSig = sig;
     for (const o of [...streams.values()]) if (o.vd) removeStream(o);
@@ -1461,7 +1485,7 @@ function syncVpn() {
     if (f && (mbps < .02 || f.out !== down)) { removeFlow(f); gflows.delete(key); f = null; }
     if (mbps < .02) continue;
     if (!f) {
-      const pts = [portOf(fbxId), portOf(topo.internet), d.to]; if (!down) pts.reverse();
+      const pts = [portOf(gwId), portOf(topo.internet), d.to]; if (!down) pts.reverse();
       f = makeFlow(new THREE.CurvePath(), C_VPN); f.path.add(arc(pts[0], pts[1], 2.65)); f.path.add(arc(pts[1], pts[2], 1.55));
       f.len = f.path.getLength(); f.out = down; gflows.set(key, f);
     }
@@ -1469,7 +1493,7 @@ function syncVpn() {
   }
 }
 // a VPN address: a live connection's IP or one of the VPN users' reserved IPs
-const isVpnIp = ip => !!ip && !!fbxLive?.vpn && (fbxLive.vpn.conns.some(c => c.local_ip === ip) || fbxLive.vpn.users.some(u => u.ip === ip));
+const isVpnIp = ip => !!ip && !!vpnLive && (vpnLive.conns.some(c => c.local_ip === ip) || vpnLive.users.some(u => u.ip === ip));
 const vpnAt = ip => { if (!ip) return null; for (const v of vpnDevs.values()) if (v.c.local_ip === ip) return v; return null; };
 const wifiAt = ip => { for (const w of wifiDevs.values()) if (w.h.ips.includes(ip)) return w; return null; };
 
@@ -1485,35 +1509,34 @@ function makeFlow(path, color) {
 }
 function removeFlow(f) { scene.remove(f.core, f.halo); f.core.dispose(); f.halo.dispose(); }
 
-function syncProxmox(st) {
-  const px = st?.proxmox, auto = [];
-  const gid = resolveGlances(st);
-  if (gid !== glId) { glId = gid; autoSig = '#'; }
-  fbxLive = st?.freebox?.up ? st.freebox : null;
-  trLive = st?.transmission?.up ? st.transmission : null;
-  adgLive = st?.adguard?.up ? st.adguard : null;
-  dlLive = st?.downloads || null;
-  trId = trLive ? (topo.nodes.find(n => (n.sub || '').split(/[\s·,]+/).includes(trLive.ip))?.id ?? glId) : null;
-  document.getElementById('lg-tr').hidden = !st?.transmission;
-  document.getElementById('lg-tun').hidden = !st?.glances?.tunnel;
-  document.getElementById('lg-vpn').hidden = !st?.freebox?.vpn?.conns?.length;
-  const fid = st?.freebox && has(topo.gateway) ? topo.gateway : null;
-  if (fid !== fbxId) { fbxId = fid; autoSig = '#'; }
-  pveLive = {}; hostLive = {};
-  if (px?.up) {
-    const hvs = topo.nodes.filter(n => n.kind === 'hypervisor' && !hostOf(n));
+function syncLive(st) {
+  const px = hvLive, auto = [];
+  const gid = st.cfg.server ? nodeFor(st.cfg.server.id) : null;
+  if (gid !== srvId) { srvId = gid; autoSig = '#'; }
+  trId = trLive ? nodeFor(trLive.source) : null;
+  document.getElementById('lg-tr').hidden = !st.cfg.torrents;
+  document.getElementById('lg-tun').hidden = !srvLive?.tunnel;
+  document.getElementById('lg-vpn').hidden = !vpnLive?.conns?.length;
+  const gws = st.cfg.gateway || st.cfg.lan, fid = gws ? nodeFor(gws.id) : null;
+  if (fid !== gwId) { gwId = fid; autoSig = '#'; }
+  guestLive = {}; hvNodeLive = {};
+  if (px) {
+    // a pinned hypervisor source: its node first (other hypervisors only by node name, for a cluster)
+    let hvs = topo.nodes.filter(n => n.kind === 'hypervisor' && !hostOf(n));
+    const hvSrc = st.cfg.hypervisor;
+    if (hvSrc && isPinned(hvSrc.id)) { const pin = nodeFor(hvSrc.id); hvs = pin ? [findNode(pin), ...hvs.filter(n => n.id !== pin && n.pve_node)] : []; }
     for (const pn of px.nodes || []) {
       const hv = hvs.find(h => h.pve_node && h.pve_node.toLowerCase() === pn.node.toLowerCase())
         || (hvs.length === 1 && (px.nodes || []).length === 1 && !hvs[0].pve_node ? hvs[0] : null);
       if (!hv) continue;
-      hostLive[hv.id] = pn;
+      hvNodeLive[hv.id] = pn;
       const mine = topo.nodes.filter(n => n.host === hv.id);
       for (const g of (px.guests || []).filter(g => g.node === pn.node)) {
         const m = mine.find(n => n.vmid === g.vmid) || mine.find(n => !n.vmid && n.name.toLowerCase() === (g.name || '').toLowerCase());
-        if (m) { pveLive[m.id] = g; continue; }
+        if (m) { guestLive[m.id] = g; continue; }
         const id = `pve-${g.id.replace('/', '-')}`;
         auto.push({ id, kind: g.type === 'qemu' ? 'vm' : 'lxc', name: g.name || `${g.type} ${g.vmid}`, sub: '', host: hv.id, vmid: g.vmid, x: 0, z: 0, auto: true });
-        pveLive[id] = g;
+        guestLive[id] = g;
       }
     }
   }
@@ -1550,24 +1573,24 @@ function rateFlow(key, id, other, outBps, inBps) {
 const portLabels = new Map();   // link -> CSS2D label
 function syncPorts() {
   const used = new Set();
-  for (const p of (fbxId && fbxLive?.ports) || []) {
+  for (const p of (gwId && portLive) || []) {
     if (p.link !== 'up') continue;
     // which drawn cable leaves the Freebox towards the devices seen on this port?
-    const ips = new Set((fbxLive.hosts || []).filter(h => p.macs.includes(h.mac)).flatMap(h => h.ips));
+    const ips = new Set((devLive || []).filter(h => p.macs.includes(h.mac)).flatMap(h => h.ips));
     const votes = {};
     for (const n of topo.nodes) {
-      if (n.id === fbxId || !(n.sub || '').split(/[\s·,]+/).some(x => ips.has(x))) continue;
-      const hop = route(fbxId, n.id)?.[1]; if (hop) votes[hop] = (votes[hop] || 0) + 1;
+      if (n.id === gwId || !(n.sub || '').split(/[\s·,]+/).some(x => ips.has(x))) continue;
+      const hop = route(gwId, n.id)?.[1]; if (hop) votes[hop] = (votes[hop] || 0) + 1;
     }
     const next = Object.keys(votes).sort((a, b) => votes[b] - votes[a])[0];
-    const link = next && topo.links.find(l => (l.a === fbxId && l.b === next) || (l.b === fbxId && l.a === next));
+    const link = next && topo.links.find(l => (l.a === gwId && l.b === next) || (l.b === gwId && l.a === next));
     if (!link) continue;
-    rateFlow('#port' + p.id, fbxId, next, p.tx_bps, p.rx_bps);
+    rateFlow('#port' + p.id, gwId, next, p.tx_bps, p.rx_bps);
     used.add(link);
     let lab = portLabels.get(link);
     if (!lab) {
       lab = label('', 'port-label', 0); lab.center.set(.5, .5);
-      lab.position.copy(arc(portOf(fbxId), portOf(next), 1.2).getPoint(.22)).add(new THREE.Vector3(0, .6, 0));
+      lab.position.copy(arc(portOf(gwId), portOf(next), 1.2).getPoint(.22)).add(new THREE.Vector3(0, .6, 0));
       scene.add(lab); portLabels.set(link, lab);
     }
     lab.element.innerHTML = `port ${p.id} · ${spd(+p.speed)} · ↓${fmtRate(p.tx_bps)} ↑${fmtRate(p.rx_bps)}`;
@@ -1578,8 +1601,8 @@ function syncPorts() {
 // torrent traffic: purple particles from the NAS to the Internet along the drawn cables (towards the dominant direction)
 // remote access: the Pangolin tunnel container's traffic (NAS <-> VPS), drawn NAS -> Internet
 function syncTunnel() {
-  const t = glLive?.tunnel?.running ? glLive.tunnel : null, mbps = t ? (t.rx_bps + t.tx_bps) / 1e6 : 0, out = t && t.tx_bps >= t.rx_bps;
-  const hops = t && glId && has(topo.internet) ? route(glId, topo.internet) : null, sig = hops ? hops.join('>') : '';
+  const t = srvLive?.tunnel?.running ? srvLive.tunnel : null, mbps = t ? (t.rx_bps + t.tx_bps) / 1e6 : 0, out = t && t.tx_bps >= t.rx_bps;
+  const hops = t && srvId && has(topo.internet) ? route(srvId, topo.internet) : null, sig = hops ? hops.join('>') : '';
   let f = gflows.get('#tunnel');
   if (f && (mbps < .05 || f.out !== out || f.sig !== sig)) { removeFlow(f); gflows.delete('#tunnel'); f = null; }
   if (mbps < .05 || !hops || hops.length < 2) return;
@@ -1614,8 +1637,8 @@ function orientAttachments() {
   fwd.normalize();
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion); right.y = 0;
   if (right.lengthSq() > 1e-6) right.normalize();
-  if (storageGrp && glId && nodes[glId]) {
-    storageGrp.position.copy(nodes[glId].position).addScaledVector(fwd, -3.1); storageGrp.position.y = 0;
+  if (storageGrp && srvId && nodes[srvId]) {
+    storageGrp.position.copy(nodes[srvId].position).addScaledVector(fwd, -3.1); storageGrp.position.y = 0;
     storageGrp.rotation.y = Math.atan2(-fwd.x, -fwd.z);
   }
   if (dlAnchor && dlAnchorNode && nodes[dlAnchorNode]) {
@@ -1623,7 +1646,7 @@ function orientAttachments() {
   }
 }
 function syncDownloads() {
-  const ds = dlLive?.items || [], id = trId || glId;
+  const ds = queueLive || [], id = trId || srvId;
   if (dlAnchor && (!ds.length || dlAnchorNode !== id || dlAnchor.parent !== topoGroup)) { dlAnchor.element.remove(); dlAnchor.parent?.remove(dlAnchor); dlAnchor = null; }
   if (!ds.length || !has(id)) return;
   if (!dlAnchor) {
@@ -1636,8 +1659,8 @@ function syncDownloads() {
 }
 const SHOW_STORAGE_BARS = false;   // 3D disk-space bars behind the NAS (usage stays in the NAS card)
 function syncStorage() {
-  const vols = (SHOW_STORAGE_BARS && glId && nodes[glId] && glLive?.storage?.volumes) || [];
-  const sig = glId + '|' + vols.map(v => v.name).join(',');
+  const vols = (SHOW_STORAGE_BARS && srvId && nodes[srvId] && srvLive?.storage?.volumes) || [];
+  const sig = srvId + '|' + vols.map(v => v.name).join(',');
   if (storageGrp && (sig !== storageSig || storageGrp.parent !== topoGroup)) { disposeTree(storageGrp); storageGrp.parent?.remove(storageGrp); storageGrp = null; }
   if (!vols.length) return;
   const H = 2.2, W = .55, GAP = 1.35;
@@ -1742,8 +1765,8 @@ function dockerSlots(center, baseAngle, n) {
 }
 function buildDocker() {
   clearDocker();
-  const nas = nodes[glId], cs = [...glLive.containers].sort((a, b) => a.name.localeCompare(b.name)), n = cs.length;
-  const others = Object.entries(nodes).filter(([id, g]) => id !== glId && !g.userData.guest).map(([, g]) => g.position)
+  const nas = nodes[srvId], cs = [...srvLive.containers].sort((a, b) => a.name.localeCompare(b.name)), n = cs.length;
+  const others = Object.entries(nodes).filter(([id, g]) => id !== srvId && !g.userData.guest).map(([, g]) => g.position)
     .concat([...wifiDevs.values()].map(w => w.g.position), [...vpnDevs.values()].map(v => v.g.position));
   if (storageGrp) others.push(storageGrp.position);
   if (dlAnchor) others.push(dlAnchor.position.clone().setY(0));
@@ -1775,7 +1798,7 @@ function buildDocker() {
     if (cost < bestCost) { bestCost = cost; best = a; }
   }
   const grp = new THREE.Group(); dockerGroup.add(grp);
-  const slots = dockerSlots(nas.position, best, n), cubes = new Map(), from = portOf(glId);
+  const slots = dockerSlots(nas.position, best, n), cubes = new Map(), from = portOf(srvId);
   cs.forEach((c, i) => {
     const m = whaleModel(); m.g.position.copy(slots[i].p); m.g.userData.dockName = c.name; m.g.scale.setScalar(.001);
     const lab = label('', 'wifi-label dk', m.g.userData.labelY); m.g.add(lab);
@@ -1802,10 +1825,10 @@ function orientDocker() {
   for (const d of docker.cubes.values()) d.inner.rotation.y = ry;
 }
 function updateDocker() {
-  const byName = new Map(glLive.containers.map(c => [c.name, c]));
+  const byName = new Map(srvLive.containers.map(c => [c.name, c]));
   const act = c => (c.rx_bps || 0) + (c.tx_bps || 0) + (streamEstimate(c)?.bps || 0) + c.cpu * 2e5;
   const cnt = { up: 0, unhealthy: 0, starting: 0, off: 0 };
-  const ranked = glLive.containers.filter(c => dockState(c) !== 'off').sort((a, b) => act(b) - act(a)).map(c => c.name);
+  const ranked = srvLive.containers.filter(c => dockState(c) !== 'off').sort((a, b) => act(b) - act(a)).map(c => c.name);
   for (const [name, d] of docker.cubes) {
     const c = byName.get(name); if (!c) continue;
     const st = dockState(c); cnt[st]++;
@@ -1826,7 +1849,7 @@ function updateDocker() {
     if (f && (mbps < .02 || f.out !== out)) { removeFlow(f); gflows.delete(key); f = null; }
     if (mbps < .02) continue;
     if (!f) {
-      const a = d.to, b = portOf(glId);
+      const a = d.to, b = portOf(srvId);
       f = makeFlow(new THREE.CurvePath(), 0x5fb8ff); f.path.add(out ? arc(a, b, 1.3) : arc(b, a, 1.3)); f.len = f.path.getLength(); f.out = out; gflows.set(key, f);
     }
     // same scale as the stream particles, so equal traffic looks the same everywhere
@@ -1864,7 +1887,7 @@ function declutterDocker() {
 }
 // shown while the NAS panel is open; the camera flies to it, and back when the panel closes (unless you moved it meanwhile)
 function syncDocker() {
-  const want = !editing && dockerOpen && nodes[glId] && glLive?.containers?.length;
+  const want = !editing && dockerOpen && nodes[srvId] && srvLive?.containers?.length;
   if (!want) {
     if (docker) {
       clearDocker(); syncZones();
@@ -1873,13 +1896,13 @@ function syncDocker() {
     }
     return;
   }
-  const sig = glId + '|' + glLive.containers.map(c => c.name).sort().join(',');
+  const sig = srvId + '|' + srvLive.containers.map(c => c.name).sort().join(',');
   if (!docker || docker.sig !== sig) {
     const first = !docker;
     if (first) { dockerCamBack = { pos: camera.position.clone(), target: controls.target.clone(), zoom: camera.zoom }; dockerMoved = false; }
     buildDocker(); docker.sig = sig;
     if (first) {
-      const box = new THREE.Box3().expandByObject(nodes[glId]);
+      const box = new THREE.Box3().expandByObject(nodes[srvId]);
       for (const d of docker.cubes.values()) box.expandByPoint(d.g.position).expandByPoint(d.g.position.clone().setY(1.2));
       box.expandByPoint(docker.pill.position);
       fitView('box', true, false, box);
@@ -1891,7 +1914,7 @@ function syncDocker() {
 // "Docker 35 ▾" tag on the NAS: shows / hides the containers (and keeps the NAS card closed while they are shown)
 const DK_ICON = '<svg width="15" height="11" viewBox="0 0 15 11"><g fill="#2496ed"><rect x="1" y="7" width="3" height="3" rx=".4"/><rect x="4.5" y="7" width="3" height="3" rx=".4"/><rect x="8" y="7" width="3" height="3" rx=".4"/><rect x="2.75" y="3.5" width="3" height="3" rx=".4"/><rect x="6.25" y="3.5" width="3" height="3" rx=".4"/><rect x="4.5" y="0" width="3" height="3" rx=".4"/></g><path d="M11.5 9.5 Q13.5 9 14 7.2" stroke="#2496ed" stroke-width="1.2" fill="none"/></svg>';
 function syncDockerTag() {
-  const nas = glId && nodes[glId], cs = glLive?.containers || [];
+  const nas = srvId && nodes[srvId], cs = srvLive?.containers || [];
   const drop = () => { if (dockerTagObj) { dockerTagObj.element.remove(); dockerTagObj.parent?.remove(dockerTagObj); dockerTagObj = null; } };
   if (!nas || !cs.length || editing) { drop(); return; }
   if (!dockerTagObj || dockerTagObj.parent !== nas) {
@@ -1909,7 +1932,7 @@ function syncDockerTag() {
 }
 function toggleDocker(force) {
   dockerOpen = force ?? !dockerOpen;
-  if (dockerOpen && openList === glId) setOpenList(null);   // containers and the NAS card are never shown together
+  if (dockerOpen && openList === srvId) setOpenList(null);   // containers and the NAS card are never shown together
   syncDocker(); syncDockerTag();
 }
 
@@ -1929,14 +1952,14 @@ function updateLive() {
     g.userData.labelEl.innerHTML = nodeLabelHTML(n);
   }
   renderPopup();
-  for (const [id, f] of [...gflows]) if (!id.startsWith('#') && (!pveLive[id] || !nodes[id])) { removeFlow(f); gflows.delete(id); }
+  for (const [id, f] of [...gflows]) if (!id.startsWith('#') && (!guestLive[id] || !nodes[id])) { removeFlow(f); gflows.delete(id); }
   // measured traffic on a cable: media server NIC (Glances) and the internet line (Freebox)
-  const nic = glId && glLive?.host?.nic;
-  rateFlow('#nic', glId, null, nic?.tx_bps, nic?.rx_bps);
-  const wan = fbxId && fbxLive?.connection;
-  rateFlow('#wan', fbxId, topo.internet, wan?.tx_bps, wan?.rx_bps);
+  const nic = srvId && srvLive?.host?.nic;
+  rateFlow('#nic', srvId, null, nic?.tx_bps, nic?.rx_bps);
+  const wan = gwId && gwLive;
+  rateFlow('#wan', gwId, topo.internet, wan?.tx_bps, wan?.rx_bps);
   // Proxmox host network card (node RRD, 1-minute average) on its cable to the switch
-  for (const n of topo.nodes) if (n.kind === 'hypervisor' && !hostOf(n)) rateFlow('#pve:' + n.id, n.id, null, hostLive[n.id]?.tx_bps, hostLive[n.id]?.rx_bps);
+  for (const n of topo.nodes) if (n.kind === 'hypervisor' && !hostOf(n)) rateFlow('#pve:' + n.id, n.id, null, hvNodeLive[n.id]?.tx_bps, hvNodeLive[n.id]?.rx_bps);
   syncPorts();
   syncStorage();
   syncTorrent();
@@ -1945,7 +1968,7 @@ function updateLive() {
   syncDownloads();
   syncDocker();
   syncDockerTag();
-  for (const [id, g] of Object.entries(pveLive)) {
+  for (const [id, g] of Object.entries(guestLive)) {
     const grp = nodes[id], n = findNode(id); if (!grp || !n) continue;
     const running = g.status === 'running';
     setDim(grp, !running);
@@ -2014,69 +2037,69 @@ const fmtBytes = b => b >= 1e12 ? `${(b / 1e12).toFixed(2)} TB` : b >= 1e9 ? `${
 function tunnelLine(t, cls = '') {
   if (!t) return '';
   const vol = histBytes('tun_tx') + histBytes('tun_rx');
-  return `<div class="hs ${cls}" title="Pangolin tunnel (${esc(t.name)}) · ${esc(t.status)}${t.uptime ? ' · up ' + esc(t.uptime) : ''}"><span style="color:#ff6fae">Remote access ${t.running ? `↓${fmtRate(t.rx_bps)} ↑${fmtRate(t.tx_bps)}` : ''}</span>${t.running ? '' : ` <span style="color:#e8b23a">${esc(t.status)}</span>`}<span style="color:var(--muted)">${vol >= 1e7 ? ` · ${fmtBytes(vol)}/24 h` : ''}</span></div>`;
+  return `<div class="hs ${cls}" title="Tunnel ${esc(t.name)} · ${esc(t.status)}${t.uptime ? ' · up ' + esc(t.uptime) : ''}"><span style="color:#ff6fae">Remote access ${t.running ? `↓${fmtRate(t.rx_bps)} ↑${fmtRate(t.tx_bps)}` : ''}</span>${t.running ? '' : ` <span style="color:#e8b23a">${esc(t.status)}</span>`}<span style="color:var(--muted)">${vol >= 1e7 ? ` · ${fmtBytes(vol)}/24 h` : ''}</span></div>`;
 }
 const C_DOWN = '#3d95f0', C_UP = '#00c9a0', C_TR = '#b46cf0', C_CPU = '#00c9a0', C_MEM = '#8b97a8';
 
 function renderNet(st) {
-  const f = st.freebox, el = document.getElementById('net');
-  if (!f?.up || !f.connection) { el.innerHTML = ''; return; }
-  const c = f.connection, pd = Math.min(100, c.rx_bps / c.bw_down * 100), pu = Math.min(100, c.tx_bps / c.bw_up * 100);
-  const wifi = (f.hosts || []).filter(h => h.conn === 'wifi'), weak = wifi.filter(h => h.signal < -75).length;
-  el.innerHTML = `<div class="nl" title="Line ${(c.bw_down / 1e9).toFixed(1)} Gb/s down / ${(c.bw_up / 1e6).toFixed(0)} Mb/s up"><b>Internet</b>
+  const el = document.getElementById('net');
+  if (!gwLive) { el.innerHTML = ''; return; }
+  const c = gwLive, devs = devLive || [], pd = c.bw_down ? Math.min(100, c.rx_bps / c.bw_down * 100) : 0, pu = c.bw_up ? Math.min(100, c.tx_bps / c.bw_up * 100) : 0;   // line speed: optional
+  const wifi = devs.filter(h => h.conn === 'wifi'), weak = wifi.filter(h => h.signal < -75).length;
+  el.innerHTML = `<div class="nl" title="${c.bw_down && c.bw_up ? `Line ${(c.bw_down / 1e9).toFixed(1)} Gb/s down / ${(c.bw_up / 1e6).toFixed(0)} Mb/s up` : 'Line speed not reported'}"><b>Internet</b>
       <div class="mbar"><i class="dn" style="width:${pd.toFixed(1)}%"></i><i class="up" style="width:${pu.toFixed(1)}%"></i></div><span>↓${fmtRate(c.rx_bps)} ↑${fmtRate(c.tx_bps)}</span></div>
     ${spark('inet', [{ key: 'inet_down', color: C_DOWN, label: 'down' }, { key: 'inet_up', color: C_UP, label: 'up' }], { h: 17 })}
-    <div class="nl"><b>Wi-Fi</b><div class="one" title="${wifi.length} Wi-Fi devices, ${weak} with a weak signal, ${f.hosts.length} devices online in total">${wifi.length} devices${weak ? ` · <span style="color:#ff8b8e">${weak} weak</span>` : ''} · ${f.hosts.length} online</div></div>
-    ${(f.vpn?.servers || []).some(x => x.state === 'started') ? `<div class="nl"><b>VPN</b><div class="one">${f.vpn.servers.filter(x => x.state === 'started').map(x => esc(x.name === 'wireguard' ? 'WireGuard' : x.name)).join(', ')} · ${f.vpn.conns.length ? `<span style="color:#ffd166">${f.vpn.conns.map(c => esc(c.user)).join(', ')}</span>` : 'nobody connected'}</div></div>` : ''}
-    ${st.adguard?.up ? `<div class="nl"><b>DNS</b><div class="one">${kfmt(st.adguard.queries)}/24 h · <span style="color:#ff8b8e">${(st.adguard.blocked / Math.max(1, st.adguard.queries) * 100).toFixed(1)}% blocked</span>${st.adguard.instances.some(i => !i.up || !i.protection) ? ' · <span style="color:#e8b23a">check AdGuard</span>' : ''}</div></div>` : ''}`;
+    ${devLive ? `<div class="nl"><b>Wi-Fi</b><div class="one" title="${wifi.length} Wi-Fi devices, ${weak} with a weak signal, ${devs.length} devices online in total">${wifi.length} devices${weak ? ` · <span style="color:#ff8b8e">${weak} weak</span>` : ''} · ${devs.length} online</div></div>` : ''}
+    ${(vpnLive?.servers || []).some(x => x.state === 'started') ? `<div class="nl"><b>VPN</b><div class="one">${vpnLive.servers.filter(x => x.state === 'started').map(x => esc(x.name === 'wireguard' ? 'WireGuard' : x.name)).join(', ')} · ${vpnLive.conns.length ? `<span style="color:#ffd166">${vpnLive.conns.map(c => esc(c.user)).join(', ')}</span>` : 'nobody connected'}</div></div>` : ''}
+    ${dnsLive ? `<div class="nl"><b>DNS</b><div class="one">${kfmt(dnsLive.queries)}/24 h · <span style="color:#ff8b8e">${(dnsLive.blocked / Math.max(1, dnsLive.queries) * 100).toFixed(1)}% blocked</span>${dnsLive.instances.some(i => !i.up || !i.protection) ? ' · <span style="color:#e8b23a">check DNS</span>' : ''}</div></div>` : ''}`;
 }
 function renderStatusCards(st) {
   renderNet(st);
-  // Proxmox: VMs and LXC containers
-  const px = st.proxmox, pc = $('card-pve');
-  pc.hidden = !px;
-  if (px) {
-    const gs = [...(px.guests || [])].sort((a, b) => (a.status !== 'running') - (b.status !== 'running') || a.vmid - b.vmid);
-    const run = gs.filter(g => g.status === 'running').length, nd = (px.nodes || [])[0];
+  // hypervisor: VMs and containers
+  const px = hvLive, hvSrc = st.cfg.hypervisor, pc = $('card-pve');
+  pc.hidden = !hvSrc;
+  if (hvSrc) {
+    const gs = [...(px?.guests || [])].sort((a, b) => (a.status !== 'running') - (b.status !== 'running') || a.vmid - b.vmid);
+    const run = gs.filter(g => g.status === 'running').length, nd = (px?.nodes || [])[0];
     const grp = () => {
       const on = gs.filter(g => g.status === 'running'), off = gs.filter(g => g.status !== 'running');
       return `<div class="grp">Running${off.length ? ` <span style="text-transform:none;letter-spacing:0;font-weight:400" title="${esc(off.map(g => g.name || g.vmid).join(', '))}">· ${off.length} stopped (hover)</span>` : ''}</div><div class="chips">${on.map(g => chip(g.name || g.vmid, 'ok', `${g.vmid} · ${g.type === 'qemu' ? 'VM' : 'LXC'} · ${(g.cpu * 100).toFixed(0)}% CPU · ${gb(g.mem)} GB`)).join('')}</div>`
         ;
     };
-    pc.innerHTML = px.up ? `<h2><span class="dot ok"></span>Proxmox<small>${esc(nd?.node || '')}</small></h2>
+    pc.innerHTML = px ? `<h2><span class="dot ok"></span>${srcTitle(hvSrc)}<small>${esc(nd?.node || '')}</small></h2>
       ${nd ? `<div class="hs" style="margin-bottom:2px">CPU ${(nd.cpu * 100).toFixed(0)}% · RAM ${gb(nd.mem)}/${gb(nd.maxmem)} GB</div>` : '<div class="hs"></div>'}
       ${spark('pve', [{ key: 'pve_cpu', color: C_CPU, label: 'CPU' }, { key: 'pve_mem', color: C_MEM, label: 'RAM' }], { h: 18, max: 100, fmt: fmtPct })}
       <div class="stats"><div><b>${run}</b><span>Running</span></div><div><b>${gs.length - run}</b><span>Stopped</span></div>
         <div><b>${gs.filter(g => g.type === 'qemu').length}</b><span>VMs</span></div><div><b>${gs.filter(g => g.type === 'lxc').length}</b><span>LXC</span></div></div>
       ${grp()}`
-      : `<h2><span class="dot bad"></span>Proxmox</h2><div class="hs" style="color:var(--muted)">API unreachable</div>`;
+      : `<h2><span class="dot bad"></span>${srcTitle(hvSrc)}</h2><div class="hs" style="color:var(--muted)">API unreachable</div>`;
   }
-  // NAS: Docker containers (Glances)
-  const gl = st.glances, nc = $('card-nas');
-  nc.hidden = !gl;
-  if (gl) {
-    const cs = gl.containers || [], H = gl.host;
+  // server (NAS): host metrics, storage, Docker containers
+  const gl = srvLive, nc = $('card-nas');
+  nc.hidden = !st.cfg.server;
+  if (st.cfg.server) {
+    const cs = gl?.containers || [], H = gl?.host;
     const state = c => c.status === 'unhealthy' ? 'bad' : /running|healthy|starting/.test(c.status) ? 'ok' : 'off';
     const order = { bad: 0, ok: 1, off: 2 };
     const sorted = [...cs].sort((a, b) => order[state(a)] - order[state(b)] || a.name.localeCompare(b.name));
     const n = k => cs.filter(c => state(c) === k).length;
-    const title = (glId && findNode(glId)?.name) || 'NAS';
-    nc.innerHTML = gl.up ? `<h2><span class="dot ${n('bad') ? 'bad' : 'ok'}"></span>${esc(title)}<small>${n('bad') + n('off') ? '' : '<span style="color:var(--ok,#3fcf8e)">✓ all running</span> · '}${esc(H.hostname)}</small></h2>
+    const title = (srvId && findNode(srvId)?.name) || 'NAS';
+    nc.innerHTML = gl ? `<h2><span class="dot ${n('bad') ? 'bad' : 'ok'}"></span>${esc(title)}<small>${n('bad') + n('off') ? '' : '<span style="color:var(--ok,#3fcf8e)">✓ all running</span> · '}${esc(H.hostname)}</small></h2>
       <div class="hs" style="margin-bottom:2px">CPU ${H.cpu.toFixed(0)}% · RAM ${gb(H.mem_used)}/${gb(H.mem_total)} GB${H.temp != null ? ` · ${H.temp.toFixed(0)}°C` : ''}</div>
       ${spark('nas', [{ key: 'nas_cpu', color: C_CPU, label: 'CPU' }, { key: 'nas_mem', color: C_MEM, label: 'RAM' }], { h: 18, max: 100, fmt: fmtPct })}
       <div class="stats"><div><b>${n('ok') + n('bad')}</b><span>Running</span></div><div><b>${cs.filter(c => c.status === 'healthy').length}</b><span>Healthy</span></div>
         <div><b class="${n('bad') ? 'bad' : ''}">${n('bad')}</b><span>Unhealthy</span></div><div><b>${n('off')}</b><span>Stopped</span></div></div>
       ${gl.storage?.volumes?.length ? `<div class="grp">Storage</div>${volumeBarsHTML(gl.storage, true)}` : ''}
-      ${st.transmission?.up || gl.tunnel ? `<div class="grp">Internet traffic</div>` : ''}
-      ${st.transmission?.up ? `<div class="hs one-l"><span class="tr">Torrents ↓${fmtRate(st.transmission.dl_bps)} ↑${fmtRate(st.transmission.ul_bps)}</span> <span style="color:var(--muted)">· ${st.transmission.seeding} seeding${st.transmission.downloading ? ` · ${st.transmission.downloading} downloading` : ''}</span></div>
+      ${trLive || gl.tunnel ? `<div class="grp">Internet traffic</div>` : ''}
+      ${trLive ? `<div class="hs one-l"><span class="tr">Torrents ↓${fmtRate(trLive.dl_bps)} ↑${fmtRate(trLive.ul_bps)}</span> <span style="color:var(--muted)">· ${trLive.seeding} seeding${trLive.downloading ? ` · ${trLive.downloading} downloading` : ''}</span></div>
         ${spark('tr', [{ key: 'tr_ul', color: C_TR, label: 'up' }, { key: 'tr_dl', color: '#e3c8fb', label: 'down' }], { h: 18 })}` : ''}
       ${tunnelLine(gl.tunnel, 'one-l')}
-      ${st.downloads?.items?.length ? `<div class="grp">Downloading · ${st.downloads.items.length}</div><div class="posters">${
-        st.downloads.items.slice(0, 7).map(d => `<span title="${esc(d.title)}${d.episode ? ' · ' + esc(d.episode) : ''} — ${(d.progress * 100).toFixed(0)}%">${posterImg(d)}</span>`).join('')}</div>` : ''}
+      ${queueLive?.length ? `<div class="grp">Downloading · ${queueLive.length}</div><div class="posters">${
+        queueLive.slice(0, 7).map(d => `<span title="${esc(d.title)}${d.episode ? ' · ' + esc(d.episode) : ''} — ${(d.progress * 100).toFixed(0)}%">${posterImg(d)}</span>`).join('')}</div>` : ''}
       ${n('bad') + n('off') ? `<div class="grp">Needs attention</div><div class="chips">${
         sorted.filter(c => state(c) !== 'ok').map(c => chip(c.name, state(c), `${c.status} · ${c.cpu.toFixed(1)}% CPU · ${(c.mem / 1048576).toFixed(0)} MB`)).join('')}</div>`
 : ''}`
-      : `<h2><span class="dot bad"></span>NAS</h2><div class="hs" style="color:var(--muted)">Glances unreachable</div>`;
+      : `<h2><span class="dot bad"></span>${esc((srvId && findNode(srvId)?.name) || 'Server')}</h2><div class="hs" style="color:var(--muted)">${srcTitle(st.cfg.server)} unreachable</div>`;
   }
 }
 // ---------------------------------------------------------------- alert strip (rules live in the exporter: /api/alerts)
@@ -2084,11 +2107,11 @@ const sinceTxt2 = t => { const m = Math.round((Date.now() / 1000 - t) / 60); ret
 function renderAlerts(st) {
   const el = $('alerts'), a = st.alerts || [];
   el.innerHTML = a.length
-    ? a.map((x, i) => `<button class="al ${x.level}" data-i="${i}" title="${x.target ? 'Click for details' : ''}"><span class="ic">${x.level === 'crit' ? '!' : '⚠'}</span>${esc(x.text)}<i>${sinceTxt2(x.since)}</i></button>`).join('')
+    ? a.map((x, i) => `<button class="al ${x.level}" data-i="${i}" title="${nodeOfSource(x.target) ? 'Click for details' : ''}"><span class="ic">${x.level === 'crit' ? '!' : '⚠'}</span>${esc(x.text)}<i>${sinceTxt2(x.since)}</i></button>`).join('')
     : '<div class="al okall"><b>●</b> All systems normal</div>';
   el.querySelectorAll('button.al').forEach(b => b.onclick = () => {
-    const t = a[+b.dataset.i]?.target;
-    if (t === 'nas' || t === 'pve') openCard(t); else if (t === 'fbx' && fbxId) setOpenList(fbxId);
+    const id = nodeOfSource(a[+b.dataset.i]?.target);
+    if (id) setOpenList(openList === id ? null : id);
   });
 }
 
@@ -2112,8 +2135,9 @@ function mediaHTML() {
     up += `<div class="mrow">${x.poster ? `<img src="${esc(x.poster)}" alt="" loading="lazy" onerror="this.outerHTML='<span class=&quot;ini&quot;>${ini(x.title)}</span>'">` : `<span class="ini">${ini(x.title)}</span>`}
       <div style="min-width:0"><b>${esc(x.title)}${x.app === 'radarr' && x.year ? ` (${x.year})` : ''}<span class="tag" style="display:inline">${x.app === 'radarr' ? 'movie' : 'episode'}</span></b><span>${esc(x.sub || '')}</span></div><em>${time}</em></div>`;
   }
-  return `<div class="media"><h4>Recently added · ${lastState?.apps?.jellyfin ? 'Jellyfin' : 'Plex'}</h4>${recent ? `<div class="mgrid">${recent}</div>` : '<div class="dk">Nothing recent.</div>'}
-    ${lastState?.downloads ? `<h4>Coming up · next 14 days</h4>${up || '<div class="dk">Nothing scheduled.</div>'}` : ''}</div>`;
+  const from = lastState.apps.find(s => s.kind === m.recent[0]?.app);
+  return `<div class="media"><h4>Recently added${from ? ' · ' + srcTitle(from) : ''}</h4>${recent ? `<div class="mgrid">${recent}</div>` : '<div class="dk">Nothing recent.</div>'}
+    ${lastState?.cfg.queue ? `<h4>Coming up · next 14 days</h4>${up || '<div class="dk">Nothing scheduled.</div>'}` : ''}</div>`;
 }
 function renderMediaBtn(st) {
   const n = newCount(st), b = $('media-btn');
@@ -2125,7 +2149,7 @@ document.getElementById('srv').addEventListener('click', e => { if (e.target.clo
 
 // clicking a card opens the same details panel as clicking the device in 3D
 const openCard = which => {
-  const id = which === 'nas' ? glId : Object.keys(hostLive)[0];
+  const id = which === 'nas' ? srvId : Object.keys(hvNodeLive)[0];
   if (id && nodes[id]?.userData.hasPopup) setOpenList(openList === id ? null : id);
 };
 for (const w of ['pve', 'nas']) {
@@ -2134,21 +2158,67 @@ for (const w of ['pve', 'nas']) {
   el.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openCard(w); } };
 }
 
+// ---------------------------------------------------------------- live data: /api/roles -> what the page draws
+// The page knows roles, not products. A role with one value (gateway, vpn, hypervisor...) comes from the first
+// source that is up; lists (LAN devices, download queues, DNS clients) are merged over all of them.
+let hvLive = null;   // hypervisor role: {nodes, guests}
+function ingest(r) {
+  const R = r.roles || {}, up = k => (R[k] || []).filter(e => e.up), first = k => up(k)[0] || null;
+  const cfg = k => r.sources.find(s => s.roles.includes(k)) || null;   // first configured source of a role, up or not
+  gwLive = first('gateway');
+  const lan = up('lan_devices'); devLive = lan.length ? lan.flatMap(e => e.devices) : null;
+  portLive = first('switch_ports')?.ports || null;
+  vpnLive = first('vpn');
+  trLive = first('torrents');
+  const mm = up('media_manager'); queueLive = mm.length ? mm.flatMap(e => e.queue) : null;
+  hvLive = first('hypervisor');
+  // the server: host metrics, with storage / containers / tunnel preferably from the same source
+  const host = first('host'), pick = k => up(k).find(e => e.source === host.source) || first(k);
+  srvLive = host ? { source: host.source, host, storage: pick('storage'), containers: pick('containers')?.containers || [], tunnel: pick('remote_access') } : null;
+  dnsLive = null;
+  const dns = r.sources.filter(s => s.roles.includes('dns'));
+  if (dns.some(s => s.up)) {
+    const inst = dns.map(s => { const d = up('dns').find(e => e.source === s.id); return d ? { ...d, title: s.title } : { host: s.info.name || s.id, up: 0, title: s.title }; });
+    const on = inst.filter(i => i.up), clients = {}, blocked = {};
+    for (const d of on) {
+      for (const [ip, c] of Object.entries(d.clients)) { const m = clients[ip] ||= { q: 0, b: 0 }; m.q += c.q; m.b += c.b; }
+      for (const [dom, n] of Object.entries(d.top_blocked)) blocked[dom] = (blocked[dom] || 0) + n;
+    }
+    dnsLive = { instances: inst, queries: on.reduce((a, d) => a + d.queries, 0), blocked: on.reduce((a, d) => a + d.blocked, 0), clients,
+                top_blocked: Object.entries(blocked).sort((a, b) => b[1] - a[1]).slice(0, 10),
+                blocked_since: on.map(d => d.blocked_since).filter(Boolean).sort().pop() || null };   // the shortest log window
+  }
+  return { ts: r.ts, sources: r.sources, alerts: r.alerts || [],
+           apps: r.sources.filter(s => s.roles.includes('media_server')),
+           streams: (R.media_server || []).flatMap(e => e.streams || []),
+           media: r.media && (r.media.recent.length || r.media.upcoming.length) ? r.media : null,
+           cfg: { gateway: cfg('gateway'), lan: cfg('lan_devices'), server: cfg('host'), hypervisor: cfg('hypervisor'),
+                  torrents: cfg('torrents'), queue: cfg('media_manager') } };
+}
+// the node a source is drawn on (alerts name their source), if it has a details panel
+function nodeOfSource(sid) {
+  const s = lastState?.sources.find(x => x.id === sid); if (!s) return null;
+  const any = (...k) => k.some(x => s.roles.includes(x));
+  const id = any('hypervisor') ? Object.keys(hvNodeLive)[0] : any('host', 'storage', 'containers', 'remote_access') ? srvId
+    : any('torrents') ? trId : any('gateway', 'lan_devices', 'switch_ports', 'vpn', 'dns') ? gwId : nodeFor(sid);
+  return id && nodes[id]?.userData.hasPopup ? id : null;
+}
+
 // ---------------------------------------------------------------- polling
 let lastOk = 0, pollN = 0;
 async function poll() {
   try {
-    const st = await (await fetch('/api/state', { cache: 'no-store' })).json();
+    const st = ingest(await (await fetch('/api/state', { cache: 'no-store' })).json());
     lastOk = Date.now(); lastState = st;
-    document.getElementById('srv').innerHTML = Object.entries(st.apps).map(([app, a]) =>
-      `<div data-media title="Recently added & coming up"><span class="dot ${a.up ? 'ok' : 'bad'}"></span><span class="app ${app}">${app.toUpperCase()}</span>
-        ${a.up ? `${esc(a.name || '')} · v${esc((a.version || '?').split('-')[0].split('.').slice(0, 3).join('.'))}` : 'API unreachable'}</div>`).join('') || '<div>no media server configured</div>';
-    if (!dragging) { syncProxmox(st); syncWifi(); syncVpn(); applyState(st); }
+    document.getElementById('srv').innerHTML = st.apps.map(a =>
+      `<div data-media title="Recently added & coming up"><span class="dot ${a.up ? 'ok' : 'bad'}"></span><span class="app ${esc(a.kind)}">${esc(a.title.toUpperCase())}</span>
+        ${a.up ? `${esc(a.info.name || '')} · v${esc((a.info.version || '?').split('-')[0].split('.').slice(0, 3).join('.'))}` : 'API unreachable'}</div>`).join('') || '<div>no media server configured</div>';
+    if (!dragging) { syncLive(st); syncWifi(); syncVpn(); applyState(st); }
     renderStatusCards(st);
     renderAlerts(st); renderMediaBtn(st);
     if (!editing && !dirty && ++pollN % 5 === 0) {   // pick up layout changes saved from other windows
       const t = await (await fetch('/api/topology', { cache: 'no-store' })).json();
-      if (t.rev !== topo.rev) { topo = t; topo.media_servers ||= {}; autoSig = '#'; syncProxmox(st); }
+      if (t.rev !== topo.rev) { topo = t; topo.media_servers ||= {}; autoSig = '#'; syncLive(st); }
     }
     const playing = st.streams.filter(s => !s.paused);
     document.getElementById('s-play').textContent = playing.length;
@@ -2165,9 +2235,9 @@ async function poll() {
 // ---------------------------------------------------------------- editor
 const $ = id => document.getElementById(id);
 let editing = false, dirty = false, sel = null /* {type:'node',id} | {type:'link',i} */, connectFrom = undefined, dragging = null;
-const ROLES = ['jellyfin', 'plex', 'gateway', 'internet', 'lan_attach', 'glances'];
-const getRole = r => (r === 'jellyfin' || r === 'plex') ? topo.media_servers[r] : topo[r];
-const setRole = (r, v) => { if (r === 'jellyfin' || r === 'plex') topo.media_servers[r] = v; else topo[r] = v; };
+const ROLES = ['gateway', 'internet', 'lan_attach'];   // layout roles; what data a device shows is under "Data from"
+const getRole = r => topo[r];
+const setRole = (r, v) => { topo[r] = v; };
 
 for (const sel_ of [$('ed-new-kind'), $('f-kind')])
   sel_.innerHTML = Object.entries(KINDS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
@@ -2203,6 +2273,7 @@ function refreshSelection() {
     if (document.activeElement !== $('f-vmid')) $('f-vmid').value = n.vmid ?? '';
     $('f-host').disabled = topo.nodes.some(g => g.host === n.id);   // a host cannot itself be a guest
     for (const cb of document.querySelectorAll('[data-role]')) cb.checked = getRole(cb.dataset.role) === n.id;
+    renderDataFrom(n);
   }
   if (editing && sel?.type === 'link' && topo.links[sel.i]) {
     const l = topo.links[sel.i], nm = id => topo.nodes.find(n => n.id === id)?.name || id;
@@ -2318,11 +2389,11 @@ $('f-kind').onchange = () => {
 };
 $('f-pve').oninput = () => { const n = topo.nodes.find(n => n.id === sel?.id); if (!n) return; n.pve_node = $('f-pve').value.trim() || undefined; setDirty(); };
 $('f-vmid').oninput = () => { const n = topo.nodes.find(n => n.id === sel?.id); if (!n) return; const v = $('f-vmid').value.trim(); n.vmid = /^\d+$/.test(v) ? +v : undefined; setDirty(); };
-$('f-pve').onchange = $('f-vmid').onchange = () => { autoSig = '#'; if (lastState) syncProxmox(lastState); };
+$('f-pve').onchange = $('f-vmid').onchange = () => { autoSig = '#'; if (lastState) syncLive(lastState); };
 $('a-pin').onclick = () => {
   const a = autoNodes.find(n => n.id === sel?.id); if (!a) return;
   const { auto, ...n } = a; n.id = `${n.kind}-${n.vmid}`; topo.nodes.push(n);
-  setDirty(); autoSig = '#'; syncProxmox(lastState); select({ type: 'node', id: n.id });
+  setDirty(); autoSig = '#'; syncLive(lastState); select({ type: 'node', id: n.id });
 };
 $('f-host').onchange = () => {
   const n = topo.nodes.find(n => n.id === sel?.id); if (!n) return;
@@ -2337,7 +2408,24 @@ $('f-host').onchange = () => {
 for (const cb of document.querySelectorAll('[data-role]')) cb.onchange = () => {
   if (!sel?.id) return;
   setRole(cb.dataset.role, cb.checked ? sel.id : null); setDirty();
-  if (cb.dataset.role === 'glances') { autoSig = '#'; syncProxmox(lastState); } else rebuild();
+  autoSig = '#'; if (lastState) syncLive(lastState); else rebuild();
+  refreshSelection();
+};
+function renderDataFrom(n) {
+  const srcs = (lastState?.sources || []).filter(isDrawn);
+  $('f-src-wrap').hidden = !srcs.length;
+  const html = srcs.map(s => {
+    const at = nodeFor(s.id), on = at === n.id;
+    const note = on && !isPinned(s.id) ? ' <small>auto</small>' : !on && at ? ` <small>on ${esc(findNode(at)?.name || at)}</small>` : '';
+    return `<label class="cb" title="${esc(s.id)} · ${esc(s.roles.join(', '))}"><input type="checkbox" data-src="${esc(s.id)}"${on ? ' checked' : ''}> ${esc(s.title)}${s.title.toLowerCase() !== s.id ? ` <small>${esc(s.id)}</small>` : ''}${note}</label>`;
+  }).join('');
+  if ($('f-src').innerHTML !== html) $('f-src').innerHTML = html;
+}
+$('f-src').onchange = e => {
+  const cb = e.target.closest('[data-src]'); if (!cb || !sel?.id) return;
+  topo.sources ||= {}; topo.sources[cb.dataset.src] = cb.checked ? sel.id : null; setDirty();
+  autoSig = '#'; if (lastState) syncLive(lastState); else rebuild();
+  refreshSelection();
 };
 function deleteSelection() {
   if (sel?.type === 'node') {
@@ -2346,6 +2434,7 @@ function deleteSelection() {
     topo.nodes = topo.nodes.filter(n => n.id !== sel.id);
     topo.links = topo.links.filter(l => l.a !== sel.id && l.b !== sel.id);
     for (const r of ROLES) if (getRole(r) === sel.id) setRole(r, null);
+    for (const [k, v] of Object.entries(topo.sources || {})) if (v === sel.id) delete topo.sources[k];   // back to automatic
   } else if (sel?.type === 'link') topo.links.splice(sel.i, 1);
   else return;
   sel = null; setDirty(); rebuild();
@@ -2437,18 +2526,19 @@ function renderPopup() {
   $('popup-focus').hidden = !n;
   if (!n) { openList = null; return; }
   $('popup-title').textContent = n.name;
-  const isGl = n.id === glId, H = glLive?.host, F = fbxLive;
-  $('popup-sub').textContent = n.id === fbxId
-    ? (F ? `Devices online · ${F.system?.model || 'Freebox'} · firmware ${F.system?.firmware || '?'} · public IP ${F.connection.ipv4 || '?'} · up ${F.system?.uptime || '?'}` : 'Freebox API unreachable')
+  const isGl = n.id === srvId, H = srvLive?.host, G = gwLive, cfg = lastState?.cfg || {};
+  $('popup-sub').textContent = n.id === gwId
+    ? (G ? `Devices online · ${G.system?.model || cfg.gateway?.title || ''} · firmware ${G.system?.firmware || '?'} · public IP ${G.ipv4 || '?'} · up ${G.system?.uptime || '?'}` : `${cfg.gateway?.title || 'Gateway'} unreachable`)
     : isGl
-    ? (H ? `Docker containers · ${H.hostname} · ${H.os} · ${H.cpu_name} · up ${H.uptime}` : 'Glances unreachable')
-    : `Containers & VMs${hostLive[n.id] ? ' · Proxmox node ' + hostLive[n.id].node : ''}`;
+    ? (H ? `Docker containers · ${H.hostname} · ${H.os} · ${H.cpu_name} · up ${H.uptime}` : `${cfg.server?.title || 'Server'} unreachable`)
+    : n.id === trId && !hvNodeLive[n.id] && !allNodes().some(k => k.host === n.id) ? `Torrents & downloads · ${cfg.torrents?.title || ''}`
+    : `Containers & VMs${hvNodeLive[n.id] ? ' · node ' + hvNodeLive[n.id].node : ''}`;
   $('popup-body').innerHTML = popupHTML(n);
 }
 function setOpenList(id) {
   const changed = openList !== id;
   openList = id;
-  if (id && id === glId) dockerOpen = false;   // the NAS card replaces the containers
+  if (id && id === srvId) dockerOpen = false;   // the NAS card replaces the containers
   renderPopup();
   $('media-btn').classList.toggle('on', id === '#media');
   for (const [nid, g] of Object.entries(nodes)) g.userData.labelEl?.classList.toggle('open', nid === id);
@@ -2549,7 +2639,7 @@ $('hud-collapse').onclick = $('hud-pill').onclick = $('vb-hud').onclick = toggle
 $('vb-labels').onclick = cycleLabels;
 $('vb-zones').onclick = toggleZones;
 $('vb-wifi').onclick = () => {
-  const total = fbxId ? (fbxLive?.hosts || []).filter(h => h.conn === 'wifi').length : 0;
+  const total = gwId ? (devLive || []).filter(h => h.conn === 'wifi').length : 0;
   prefs.wifiMode = wifiEffectiveMode(total) === 'all' ? 'active' : 'all';
   savePrefs(); applyPrefsUI(); syncWifi();
 };
@@ -2716,7 +2806,7 @@ function animate() {
 
 // read-only handle for debugging / automated tests
 window.__viz = { get sel() { return sel; }, pick: e => pick(e), get topo() { return topo; }, get nodes() { return nodes; }, get streams() { return streams; },
-  camera, controls, prefs, fitView, focusNode, autoArrange, toggleHud, cycleLabels, toggleZones, zoneLabels, placeZoneLabels, toggleDocker, get dockerOpen() { return dockerOpen; }, expandedStreams, get docker() { return docker; }, get gflows() { return gflows; }, syncDocker, setOpenList: id => setOpenList(id) };
+  camera, controls, prefs, fitView, focusNode, autoArrange, toggleHud, cycleLabels, toggleZones, zoneLabels, placeZoneLabels, toggleDocker, get dockerOpen() { return dockerOpen; }, expandedStreams, get docker() { return docker; }, get gflows() { return gflows; }, syncDocker, setOpenList: id => setOpenList(id), select: s => select(s) };
 
 applyPrefsUI();
 await loadTopology();

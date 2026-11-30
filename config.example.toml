@@ -1,0 +1,106 @@
+# homelab live: which integrations to run, and their settings.
+# Copy to /etc/homelab-live.d/config.toml and keep the [[integration]] blocks you have; delete or comment out the rest.
+# Secrets stay in the env file (/etc/homelab-live.env): "${VAR}" takes the value of that environment variable.
+# A block with a typo, a missing setting or an unset ${VAR} is skipped with a message in the log; the others run.
+#
+# Every block also accepts:
+#   id = "nas"          a unique name (default: the type; needed when a type is used more than once)
+#   name = "NAS"        the title shown in the page
+#   interval = 10       poll every N seconds instead of [general] interval
+#   enabled = false     keep the block but don't run it
+
+[general]
+listen = "0.0.0.0:9877"
+interval = 5
+# extra networks counted as LAN, e.g. your IPv6 prefix
+# lan_cidrs = ["2001:db8:1234:5678::/64"]
+# locks the layout; the page can't send a password yet, so with this set the editor can't save
+# edit_password = "${EDIT_PASSWORD}"
+
+# ---- Media servers -------------------------------------------------------
+
+[[integration]]
+type = "jellyfin"
+url = "http://192.168.1.10:8096"
+api_key = "${JELLYFIN_API_KEY}"          # Dashboard > API keys
+
+[[integration]]
+type = "plex"
+url = "http://192.168.1.10:32400"
+token = "${PLEX_TOKEN}"                  # X-Plex-Token of the server owner
+
+# ---- Router / internet / Wi-Fi ------------------------------------------
+
+# Freebox (Free, France): see README.md "Freebox", then run freebox_pair.py
+# [[integration]]
+# type = "freebox"
+# host = "192.168.1.254"
+# api_domain = "xxxxxxxx.fbxos.fr"       # api_domain from http://<freebox>/api_version
+# ca = "/etc/homelab-live.d/freebox-ca.pem"
+# app_id = "fr.homelab.live"
+# app_token = "${FREEBOX_APP_TOKEN}"
+
+# UniFi Network (UDM, UDR, UCG, Cloud Key, or a standalone Network app). UNTESTED on real hardware.
+# [[integration]]
+# type = "unifi"
+# url = "https://192.168.1.1"            # a standalone Network application: usually https://host:8443
+# username = "homelab-live"              # a local "View only" admin
+# password = "${UNIFI_PASS}"
+# fingerprint = ""                       # SHA-256 of the console's self-signed certificate (see README)
+# site = "default"
+# ports_of = ""                          # device name or MAC whose Ethernet ports to show (default: the gateway)
+
+# ---- Servers -------------------------------------------------------------
+
+[[integration]]
+type = "glances"                         # glances -w (REST API v4) on the NAS / Docker host
+url = "http://192.168.1.10:61208"
+# iface = ""                             # main network card; auto-detected if empty
+# tunnel_container = "pangolin-site"     # a container drawn as a tunnel to the internet
+
+[[integration]]
+type = "proxmox"
+url = "https://192.168.1.20:8006"
+token_id = "monitor@pve!homelab"         # a read-only API token (role PVEAuditor)
+token_secret = "${PVE_TOKEN_SECRET}"
+fingerprint = ""                         # SHA-256 of the node certificate (node > System > Certificates)
+
+# ---- Downloads -----------------------------------------------------------
+
+[[integration]]
+type = "transmission"
+url = "http://192.168.1.10:9091/transmission/rpc"
+user = "admin"
+password = "${TRANSMISSION_PASS}"
+
+[[integration]]
+type = "sonarr"
+url = "http://192.168.1.10:8989"
+api_key = "${SONARR_API_KEY}"            # Settings > General > API key
+
+[[integration]]
+type = "radarr"
+url = "http://192.168.1.10:7878"
+api_key = "${RADARR_API_KEY}"
+
+# ---- DNS (one block per instance) ---------------------------------------
+
+[[integration]]
+type = "adguard"
+id = "adguard-1"
+url = "http://192.168.1.2"
+user = "admin"
+password = "${ADGUARD_1_PASS}"
+
+# [[integration]]
+# type = "adguard"
+# id = "adguard-2"
+# url = "http://192.168.1.3"
+# user = "admin"
+# password = "${ADGUARD_2_PASS}"
+
+# ---- Advanced ------------------------------------------------------------
+
+# Measured throughput of Jellyfin streams (conntrack). Needs the Docker host, root / NET_ADMIN and docker.sock.
+# [[integration]]
+# type = "netflow"

@@ -3,8 +3,9 @@
 
 Usage: python3 freebox_pair.py [/etc/homelab-live.env]
 
-Reads FREEBOX_HOST, FREEBOX_API_DOMAIN and FREEBOX_CA from the environment or from the env file
-(see README.md, "Freebox"), then writes FREEBOX_APP_ID / FREEBOX_APP_TOKEN back into that file.
+Reads the box's address, API domain and CA file from the freebox entry of config.toml ($HOMELAB_CONFIG, default
+/etc/homelab-live.d/config.toml) or, without it, from FREEBOX_HOST / FREEBOX_API_DOMAIN / FREEBOX_CA in the
+environment or the env file (see README.md, "Freebox"). The app token is written into the env file.
 """
 import json
 import os
@@ -13,12 +14,21 @@ import socket
 import ssl
 import sys
 import time
+import tomllib
 import http.client
 
 ENV_FILE = sys.argv[1] if len(sys.argv) > 1 else "/etc/homelab-live.env"
+CONFIG = os.environ.get("HOMELAB_CONFIG") or "/etc/homelab-live.d/config.toml"
+FBX = None   # the [[integration]] table with type = "freebox", when config.toml has one
+if os.path.isfile(CONFIG):
+    with open(CONFIG, "rb") as f:
+        FBX = next((t for t in tomllib.load(f).get("integration") or [] if t.get("type") == "freebox"), None)
+CONFIG_KEYS = {"FREEBOX_HOST": "host", "FREEBOX_API_DOMAIN": "api_domain", "FREEBOX_CA": "ca"}
 
 
 def setting(name, default=""):
+    if FBX is not None and FBX.get(CONFIG_KEYS.get(name, "")):
+        return str(FBX[CONFIG_KEYS[name]])
     if os.environ.get(name):
         return os.environ[name]
     if os.path.exists(ENV_FILE):
@@ -33,7 +43,7 @@ HOST_IP = setting("FREEBOX_HOST", "192.168.1.254")
 API_DOMAIN = setting("FREEBOX_API_DOMAIN")        # certificate name: "api_domain" from http://<freebox>/api_version
 CA_FILE = setting("FREEBOX_CA", "/etc/homelab-live.d/freebox-ca.pem")
 if not API_DOMAIN:
-    sys.exit("Set FREEBOX_API_DOMAIN (the api_domain field of http://%s/api_version) in the env file first." % HOST_IP)
+    sys.exit("Set FREEBOX_API_DOMAIN (the api_domain field of http://%s/api_version) in config.toml (or the env file) first." % HOST_IP)
 API = "/api/v16"
 APP = {"app_id": "fr.homelab.liveview", "app_name": "Homelab live view", "app_version": "1.0",
        "device_name": socket.gethostname()}
@@ -65,6 +75,12 @@ def call(method, path, body=None):
 
 def save(token):
     lines = open(ENV_FILE).read().splitlines() if os.path.exists(ENV_FILE) else []
+    if FBX is not None:   # config.toml holds the settings: only the token goes into the env file
+        lines = [l for l in lines if not l.startswith("FREEBOX_APP_TOKEN=")] + ["FREEBOX_APP_TOKEN=%s" % token]
+        with open(ENV_FILE, "w") as f:
+            f.write("\n".join(lines) + "\n")
+        print('In %s, the freebox entry needs: app_id = "%s" and app_token = "${FREEBOX_APP_TOKEN}"' % (CONFIG, APP["app_id"]))
+        return
     lines = [l for l in lines if not re.match(r"^(FREEBOX_[A-Z_]+=|# Freebox)", l)]
     lines += ["# Freebox (app token from freebox_pair.py; trim its permissions in Freebox OS > Access management)",
               "FREEBOX_HOST=%s" % HOST_IP, "FREEBOX_API_DOMAIN=%s" % API_DOMAIN, "FREEBOX_CA=%s" % CA_FILE,
