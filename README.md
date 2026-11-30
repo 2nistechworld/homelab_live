@@ -124,7 +124,7 @@ setting, a missing required setting or an unset `${VAR}` is skipped and explaine
 | `jellyfin` | `url`, `api_key` | Dashboard → API keys. |
 | `plex` | `url`, `token` | Plex reports each session's bitrate and whether it is LAN or WAN. |
 | `proxmox` | `url`, `token_id` (`user@realm!name`), `token_secret`, `fingerprint` | Use a read-only API token. The fingerprint is the SHA-256 of the node certificate; update it when Proxmox renews the certificate. Host traffic comes from the node RRD (1-minute averages). |
-| `glances` | `url` (e.g. `http://nas:61208`), `iface` (auto if empty), `tunnel_container` | Run Glances in web-server mode (`glances -w`, REST API v4) on the NAS / Docker host. It provides host stats, disks, volumes and Docker containers. Bind-mount pools read-only into the Glances container to see their space. |
+| `glances` | `url` (e.g. `http://nas:61208`), `iface` (auto if empty), `tunnel_container` | Glances in web-server mode (REST API v4) on the NAS / Docker host: see [Glances](#glances) for a compose file. |
 | `freebox` | `host`, `api_domain`, `ca`, `app_id`, `app_token` | See below. |
 | `unifi` | `url`, `username`, `password`, `fingerprint`, `site`, `ports_of` | **Untested on real hardware** (written against the controller API, tested with a mock). Use a local "View only" admin. Get the fingerprint with `openssl s_client -connect <console>:443 </dev/null 2>/dev/null \| openssl x509 -noout -fingerprint -sha256`. |
 | `transmission` | `url` (`…/transmission/rpc`), `user`, `password` | |
@@ -145,6 +145,44 @@ names, never values.
 
 See [docs/integrations.md](docs/integrations.md) and the commented [template](docs/integration_template.py): a class
 with a `poll()` that returns roles, dropped into `homelab/integrations/`.
+
+### Glances
+
+Glances runs on the NAS / Docker host and gives the host stats, disks, volumes and Docker containers. A compose file
+for it, API only:
+
+```yaml
+services:
+  glances:
+    image: nicolargo/glances:4.5.9-full
+    container_name: glances
+    restart: unless-stopped
+    network_mode: host                      # sees the real network interfaces
+    pid: host                               # sees host processes / load
+    environment:
+      # -w                 web server (REST API) on :61208
+      # --disable-webui    API only, no web interface
+      # --disable-plugin   don't expose the process list (command lines can contain secrets)
+      # -t 5               refresh every 5 s (lower CPU than the default 2 s)
+      GLANCES_OPT: "-w --disable-webui --disable-plugin processlist -t 5"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro   # per-container CPU/RAM/network
+      - /etc/os-release:/etc/os-release:ro
+      # each pool / disk whose space you want to see, read-only, at the same path:
+      - /mnt/media:/mnt/media:ro
+      - /mnt/downloads:/mnt/downloads:ro
+```
+
+Then add it to `config.toml`:
+
+```toml
+[[integration]]
+type = "glances"
+url = "http://<nas-ip>:61208"
+```
+
+The API has no password, so keep port 61208 on your LAN. In the editor, tick **Glances** under **Data from** on
+the device it runs on (it is also matched automatically when that device's details contain the NAS IP).
 
 ### Freebox
 
