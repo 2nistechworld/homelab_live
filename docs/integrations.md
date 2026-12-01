@@ -6,7 +6,7 @@ without changing the page or the core.
 
 Start from [`integration_template.py`](integration_template.py): copy it to `homelab/integrations/<name>.py`, rename
 the class, and fill in `poll()`. The existing integrations are good examples: `unifi.py` (router, Wi-Fi clients,
-switch ports), `glances.py` (server), `proxmox.py` (hypervisor), `jellyfin.py` (media server).
+switch ports), `glances.py` (server), `proxmox.py` (hypervisor), `jellyfin.py` (media server), `nut.py` (UPS, a plain TCP protocol).
 
 ## The class
 
@@ -104,6 +104,11 @@ Wi-Fi devices are drawn around the device your source is placed on, active ones 
 - `media_server`: `{"streams": [{`**`session`**`, `**`title`**`, `**`remote_ip`**`, `**`scope`**` ("lan" / "wan"), `**`bitrate`**`, `**`paused`**` (0/1), user, client, device,
   media_type, play_method, video_codec, resolution, progress (0-1), poster, measured (None)}], "recent": [{app, kind ("movie" / "series"), title, year, sub, added (epoch), poster}]}`
 - `media_manager`: `{"queue": [{app, title, year, episode, release, status, state, client, size, progress, timeleft, poster, warnings}], "upcoming": [{app, kind, title, year, sub, when (epoch), poster}]}`
+
+### power: UPS
+
+`{ip (the NUT server, to place it on a device), "ups": [{`**`id`**`, `**`name`**`, `**`state`**` ("on mains", "on battery", "battery low", "off"…), `**`on_battery`**`, `**`charge`**` (%), runtime (s),
+load (%), power_w, power_estimated (from load × nominal), power_nominal_w, input_v, battery_v, flags (texts), battery_date, transfer_reason, test_result, model, mfr}]}`
 
 ### torrents, dns, flow_meter
 

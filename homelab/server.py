@@ -20,7 +20,8 @@ APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC_DIR = os.path.realpath(os.environ.get("STATIC_DIR", os.path.join(APP_DIR, "viz")))
 STATE_DIR = os.environ.get("STATE_DIRECTORY") or os.environ.get("STATE_DIR") or STATIC_DIR
 EDIT_PASSWORD = config.general("edit_password", "EDIT_PASSWORD", "")   # optional: required to save the layout if set
-NODE_KINDS = {"globe", "router", "switch", "server", "nas", "mini", "pc", "ap", "hypervisor", "lxc", "vm"}
+NODE_KINDS = {"globe", "router", "switch", "server", "nas", "mini", "pc", "ap", "hypervisor", "lxc", "vm", "ups"}
+LINK_TYPES = {"usb"}
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".json": "application/json",
         ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png"}
 
@@ -173,6 +174,10 @@ def _hist_sample():
             v["pve_cpu"] = 100.0 * (n.get("cpu") or 0)
             if n.get("maxmem"):
                 v["pve_mem"] = 100.0 * (n.get("mem") or 0) / n["maxmem"]
+        pw = first_role("power")
+        if pw and pw["ups"]:
+            u = pw["ups"][0]
+            v["ups_w"], v["ups_charge"] = u.get("power_w"), u.get("charge")
         v["streams_bps"] = sum(st.get("bitrate", 0) for st in live_streams() if not st.get("paused"))
     return {k: float(x) for k, x in v.items() if isinstance(x, (int, float))}
 
@@ -375,6 +380,8 @@ def sanitize_topology(t):
             continue
         seen.add(key)
         links.append({"a": a, "b": b, "label": _str(l.get("label"), 40)})
+        if l.get("type") in LINK_TYPES:     # "usb": a device cable (UPS...), carries no network traffic
+            links[-1]["type"] = l["type"]
     role = lambda v: v if v in ids else None
     # "Data from": source id -> the node it is drawn on (null = on none). Sources not listed are placed automatically.
     src = t.get("sources") if isinstance(t.get("sources"), dict) else {}

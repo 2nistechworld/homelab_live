@@ -7,6 +7,7 @@ A live 3D map of a home network in the browser. Your devices sit on an isometric
 - Proxmox VMs and LXC containers, with CPU, RAM and traffic;
 - NAS CPU, RAM, temperature, network card, disks and Docker containers (Glances);
 - torrents (Transmission), the Sonarr / Radarr download queue, and DNS stats (AdGuard Home);
+- the UPS: on mains or on battery, charge, runtime and power draw (NUT);
 - alerts and 24 h history charts.
 
 Every integration is optional: list the ones you have in `config.toml`. Each one is a small Python module, so adding
@@ -23,8 +24,8 @@ your own router, NAS or service is one file ([guide](docs/integrations.md)).
 ## How it works
 
 ```
- Jellyfin  Plex  Freebox/UniFi  Proxmox  Glances  Transmission  Sonarr/Radarr  AdGuard
-     \       \        |           |        |          |             /           /
+ Jellyfin  Plex  Freebox/UniFi  Proxmox  Glances  Transmission  Sonarr/Radarr  AdGuard  NUT
+     \       \        |           |        |          |             /           /      /
       +-- homelab/integrations/: one module per service, returning "roles" --+
                  | exporter.py (one Python process, standard library only)
                  | polls each integration listed in config.toml every few seconds
@@ -166,6 +167,7 @@ setting, a missing required setting or an unset `${VAR}` is skipped and explaine
 | `transmission` | `url` (`…/transmission/rpc`), `user`, `password` | |
 | `sonarr`, `radarr` | `url`, `api_key` | Download queue and the upcoming calendar. |
 | `adguard` | `url`, `user`, `password` | Read-only API. One block per instance. |
+| `nut` | `host`, `port` (3493), `ups` (all if empty), `username`, `password` | A UPS through a NUT server: see [UPS (NUT)](#ups-nut). |
 | `netflow` | (none) | Measured throughput of Jellyfin streams (bytes actually sent to the client, from conntrack). The exporter must run on the Docker host with `conntrack`, root / NET_ADMIN and `/var/run/docker.sock`. |
 
 `[general]` takes `listen` (default `0.0.0.0:9877`), `interval` (seconds, default 5), `lan_cidrs` (extra networks
@@ -219,6 +221,37 @@ url = "http://<nas-ip>:61208"
 
 The API has no password, so keep port 61208 on your LAN. In the editor, tick **Glances** under **Data from** on
 the device it runs on (it is also matched automatically when that device's details contain the NAS IP).
+
+### UPS (NUT)
+
+The UPS is plugged into a machine by USB, and that machine runs a NUT server (`upsd`) that homelab live reads over
+the network (TCP 3493):
+
+- **OpenMediaVault:** install the **nut** plugin, select your UPS, and turn on **Remote monitoring**.
+- **Synology:** Control Panel → Hardware & Power → UPS → **Enable network UPS server**, and add this host's IP.
+- **TrueNAS, Proxmox, Debian:** the `nut` package, with `LISTEN 0.0.0.0 3493` in `upsd.conf`.
+
+```toml
+[[integration]]
+type = "nut"
+host = "<nas-ip>"
+```
+
+Reading the values needs no login on a default `upsd`. If yours asks for one, add `username` and
+`password = "${NUT_PASS}"` (the monitor user from `upsd.users`). Check it from this host with `upsc ups@<nas-ip>`.
+
+**Put it on the map.** In the editor, add a device of type **UPS** and connect it to the machine it is plugged into:
+a cable from a UPS is a thin **USB** cable that carries no network traffic (any cable can be switched between Network
+and USB in its settings). The UPS then shows its charge as a 5-segment gauge on its front: green on mains, amber and
+blinking on battery, red when low. Its label gives the state, charge and power, and clicking it opens the details:
+charge, runtime, load, voltages and 24 h charts. The NAS card on the left gets a UPS line too.
+
+Without a UPS device on the map, the UPS data goes on the device the NUT server runs on (matched by IP, otherwise the
+server); **Data from** moves it anywhere.
+Most small UPS only report the load in %; the power shown is then that % of the nominal power, marked `≈`.
+
+Alerts: **on battery (power cut)** with the charge and minutes left, battery low, overloaded, replace the battery,
+and UPS off.
 
 ### Freebox
 

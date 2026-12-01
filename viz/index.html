@@ -105,6 +105,9 @@
   .node-label span { color: var(--muted); font-size: 11px; text-shadow: 0 1px 4px #000; }
   .node-label .live { display: block; color: #5fd4c0; font-size: 10.5px; text-shadow: 0 1px 3px #000; font-variant-numeric: tabular-nums; }
   .node-label .live.off { color: var(--muted); }
+  .node-label .live.ups { color: #e8c35a; }
+  .node-label .live.ups.bad { color: #ff8b8e; font-weight: 600; }
+  .upsl { color: #e8c35a; }
   .wifi-label { font-size: 10.5px; text-align: center; pointer-events: none; color: var(--muted); text-shadow: 0 1px 3px #000, 0 0 6px #000; white-space: nowrap; }
   .wifi-label:not(.active):not(.hover) b { opacity: 0; } .wifi-label b { transition: opacity .15s; }
   .wifi-label b { display: block; color: var(--text); font-weight: 500; max-width: 120px; overflow: hidden; text-overflow: ellipsis; margin: 0 auto; }
@@ -394,6 +397,7 @@
     <b>Cable</b>
     <div class="hint" id="l-ends"></div>
     <label>Label <input type="text" id="l-label" maxlength="40" placeholder="1 GbE, 2.5 GbE, Wi-Fi…"></label>
+    <label>Type <select id="l-type"><option value="">Network</option><option value="usb">USB (no network traffic)</option></select></label>
     <button class="danger" id="l-del">Delete cable</button>
   </div>
 
@@ -577,6 +581,23 @@ const models = {
     g.userData.port = new THREE.Vector3(0, .6, 0); g.userData.labelY = 2.8;
     return g;
   },
+  ups() {
+    // a small tower UPS: front panel with a 5-segment charge gauge and a status LED (driven by the power role)
+    const g = new THREE.Group();
+    g.add(tile(2.8, 3));
+    g.add(edges(box(1.1, 1.6, 2.0, mat(0x1a1d23), 0, .92, 0)));
+    g.add(box(.9, 1.3, .04, mat(0x22262e), 0, .95, 1.01));
+    const segs = [];
+    for (let i = 0; i < 5; i++) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(.5, .14, .02), new THREE.MeshBasicMaterial({ color: 0x2a2f38 }));
+      m.position.set(0, .45 + i * .2, 1.04); g.add(m); segs.push(m);
+    }
+    const st = new THREE.Mesh(new THREE.CircleGeometry(.08, 16), new THREE.MeshBasicMaterial({ color: 0x2a2f38 }));
+    st.position.set(0, 1.5, 1.04); g.add(st);
+    for (let i = 0; i < 4; i++) g.add(box(.03, 1.0, .1, mat(C.trim), .56, .95, -.6 + i * .3));   // side vents
+    g.userData.ups = { segs, st }; g.userData.port = new THREE.Vector3(0, .5, 0); g.userData.labelY = 2.5;
+    return g;
+  },
   pc() {
     const g = new THREE.Group();
     g.add(tile(3, 3));
@@ -670,7 +691,7 @@ function clientKind(s) {
   return 'laptop';
 }
 const KINDS = { server: 'Server', hypervisor: 'Proxmox / hypervisor', lxc: 'LXC container', vm: 'Virtual machine', switch: 'Switch', router: 'Router',
-  nas: 'NAS', pc: 'PC', mini: 'Mini PC', ap: 'Wi-Fi access point', globe: 'Internet' };
+  nas: 'NAS', ups: 'UPS', pc: 'PC', mini: 'Mini PC', ap: 'Wi-Fi access point', globe: 'Internet' };
 const hostOf = n => n.host && topo.nodes.some(h => h.id === n.host) ? n.host : null;
 
 // ---------------------------------------------------------------- cables & graph
@@ -686,6 +707,7 @@ function cable(curve, color = C.cable, r = .07, opacity = 1, parent = scene) {
 function disposeTree(o) {
   o.traverse(x => { if (x.isCSS2DObject) x.element.remove(); if (x.geometry && x.geometry !== sphereGeo && x.geometry !== haloGeo) x.geometry.dispose(); });
 }
+const netLinks = () => topo.links.filter(l => l.type !== 'usb');   // USB cables (UPS...) carry no network traffic
 const portOf = id => { const n = nodes[id]; return n.position.clone().add(n.userData.port); };
 const has = id => id && nodes[id];
 
@@ -694,7 +716,7 @@ function route(from, to) {
   if (!has(from) || !has(to)) return null;
   const adj = {};
   const edge = (a, b) => { (adj[a] ||= []).push(b); (adj[b] ||= []).push(a); };
-  for (const l of topo.links) edge(l.a, l.b);
+  for (const l of netLinks()) edge(l.a, l.b);
   for (const n of allNodes()) if (hostOf(n)) edge(n.id, n.host);   // virtual bridge inside the hypervisor
   const prev = { [from]: null }, q = [from];
   while (q.length) {
@@ -708,6 +730,7 @@ function route(from, to) {
 // ---------------------------------------------------------------- topology (static part)
 const topoGroup = new THREE.Group(); scene.add(topoGroup);
 let topo, nodes = {}, linkMeshes = [];
+const C_USB = 0x8a93a6;   // USB cable (UPS -> the machine it protects)
 const linkLabelEls = new Map();   // link -> its text label (CSS2DObject)
 let autoNodes = [], autoSig = '', guestLive = {}, hvNodeLive = {}, openList = null;   // openList: host whose guest popup is shown   // Proxmox: auto-detected guests + live data by node id
 const allNodes = () => [...topo.nodes, ...autoNodes];
@@ -735,11 +758,12 @@ function connText(h) {
   return h.conn === 'ethernet' ? 'Ethernet' : (h.conn || '');
 }
 let trLive = null, trId = null;   // torrents role and the node the client runs on
+let upsLive = null, upsId = null;   // power role (UPS) and the node it is drawn on
 let srvId = null, srvLive = null;   // node showing a server's host metrics, storage and containers, and their live data
 // "Data from": topo.sources maps a source id to the node it is drawn on (null = none). Sources not in it are placed
 // automatically: by the older layout roles, by the gateway role, or by their IP in a device's details.
 const srcById = id => lastState?.sources.find(s => s.id === id) || null;
-const DRAWN = ['media_server', 'gateway', 'lan_devices', 'switch_ports', 'vpn', 'host', 'storage', 'containers', 'remote_access', 'torrents', 'hypervisor'];
+const DRAWN = ['media_server', 'gateway', 'lan_devices', 'switch_ports', 'vpn', 'host', 'storage', 'containers', 'remote_access', 'torrents', 'hypervisor', 'power'];
 const isDrawn = s => s.roles.some(r => DRAWN.includes(r));
 const nodeWithIp = ip => ip ? topo.nodes.find(n => (n.sub || '').split(/[\s·,]+/).includes(ip))?.id ?? null : null;
 const isPinned = sid => !!topo.sources && Object.hasOwn(topo.sources, sid);
@@ -748,6 +772,7 @@ function autoNodeFor(s) {
   if (R.includes('media_server')) return topo.media_servers?.[s.kind] ?? null;
   if (R.includes('host')) return (has(topo.glances) ? topo.glances : null) ?? nodeWithIp(srvLive?.source === s.id ? srvLive.host?.ip : null);
   if (R.includes('torrents')) return nodeWithIp(trLive?.source === s.id ? trLive.ip : null) ?? srvId;
+  if (R.includes('power')) return topo.nodes.find(n => n.kind === 'ups')?.id ?? nodeWithIp(upsLive?.source === s.id ? upsLive.ip : null) ?? srvId;
   if (R.includes('hypervisor')) return topo.nodes.find(n => n.kind === 'hypervisor' && !hostOf(n))?.id ?? null;
   if (R.some(r => ['gateway', 'lan_devices', 'switch_ports', 'vpn', 'dns'].includes(r))) return topo.gateway ?? null;
   return null;
@@ -768,6 +793,12 @@ async function loadTopology() {
 
 const fmtRate = b => b < 1e3 ? '0' : b < 1e6 ? `${(b / 1e3).toFixed(0)} kb/s` : `${(b / 1e6).toFixed(1)} Mb/s`;
 const gb = b => (b / 1073741824).toFixed(b < 10737418240 ? 1 : 0);
+// UPS: one short line on the label of the node it is on; on battery it is always shown, in red
+function upsLabelHTML(main) {
+  return (upsLive?.ups || []).map(u => u.on_battery || u.state === 'battery low'
+    ? `<span class="live ups bad">⚡ ${main ? '' : 'UPS '}${esc(u.state)}${u.charge != null ? ` · ${u.charge.toFixed(0)}%` : ''}${u.runtime ? ` · ${etaText(u.runtime)} left` : ''}</span>`
+    : `<span class="live ups${main ? '' : ' more'}">${main ? '' : 'UPS '}${esc(u.state)}${u.charge != null ? ` · ${u.charge.toFixed(0)}%` : ''}${u.power_w != null ? ` · ${u.power_estimated ? '≈' : ''}${u.power_w.toFixed(0)} W` : ''}</span>`).join('');
+}
 function nodeLabelHTML(n) {
   const g = guestLive[n.id], h = hvNodeLive[n.id];
   let sub = n.sub, live = '';
@@ -782,6 +813,7 @@ function nodeLabelHTML(n) {
       + (nic ? `<span class="live more">${esc(nic.name)} ↓${fmtRate(nic.rx_bps)} ↑${fmtRate(nic.tx_bps)}</span>` : '')
       + (trLive && trId === n.id ? `<span class="live tr more">Torrents ↓${fmtRate(trLive.dl_bps)} ↑${fmtRate(trLive.ul_bps)} · ${trLive.seeding} seeding</span>` : '')
       + (srvLive.tunnel ? `<span class="live more" style="color:#ff6fae">Remote access ${srvLive.tunnel.running ? `↓${fmtRate(srvLive.tunnel.rx_bps)} ↑${fmtRate(srvLive.tunnel.tx_bps)}` : esc(srvLive.tunnel.status)}</span>` : '')
+      + (upsId === n.id ? upsLabelHTML() : '')
       + `<span class="tip more">${openList === n.id ? 'click to hide' : `click for storage, torrents & ${srvLive.containers.length} containers`}</span>`;
   } else if (n.id === srvId) live = `<span class="live off">${srcTitle(lastState?.cfg.server)} unreachable</span>`;
   const bw = b => b >= 1e9 ? `${+(b / 1e9).toFixed(1)} Gb` : `${(b / 1e6).toFixed(0)} Mb`;
@@ -795,6 +827,7 @@ function nodeLabelHTML(n) {
   } else if (n.id === gwId) live = `<span class="live off">${srcTitle(lastState?.cfg.gateway)} unreachable</span>`;
   if (trLive && trId === n.id && n.id !== srvId) live += `<span class="live tr more">Torrents ↓${fmtRate(trLive.dl_bps)} ↑${fmtRate(trLive.ul_bps)} · ${trLive.seeding} seeding</span><span class="tip more">${openList === n.id ? 'click to hide' : 'click for torrents & downloads'}</span>`;
   if (h) live = `<span class="live">${esc(h.node)} · CPU ${(h.cpu * 100).toFixed(0)}% · RAM ${gb(h.mem)}/${gb(h.maxmem)} GB</span>`;
+  if (upsLive && upsId === n.id && !(n.id === srvId && srvLive)) live += upsLabelHTML(n.kind === 'ups') + (n.kind === 'ups' ? upsLive.ups.slice(0, 1).map(u => `<span class="live ups more">${[!u.on_battery && u.runtime && `${etaText(u.runtime)} of battery`, u.load != null && `load ${u.load.toFixed(0)}%`, u.on_battery && u.power_w != null && `${u.power_estimated ? '≈' : ''}${u.power_w.toFixed(0)} W`].filter(Boolean).join(' · ')}</span>`).join('') : '') + (live.includes('class="tip') ? '' : `<span class="tip more">${openList === n.id ? 'click to hide' : 'click for the UPS'}</span>`);
   if (allNodes().some(k => k.host === n.id)) live += `<span class="tip more">${openList === n.id ? 'click to hide' : 'click for containers & VMs'}</span>`;
   // guests inside a host: just a small name tag; their details are listed under the host's label
   if (hostOf(n)) return g && g.status !== 'running' ? '' : `<b>${esc(n.name)}</b>`;   // stopped guests: no floating tag
@@ -889,6 +922,24 @@ function srvChartsHTML() {
     ${chart('Media streams', 'p-str', [{ key: 'streams_bps', color: '#f08a4b', label: 'streams' }])}`;
   return body.trim() ? `<div class="stor"><div class="grp">Last 24 hours</div>${body}</div>` : '';
 }
+function upsHTML(own) {   // own: the panel of the UPS device itself (no section title)
+  const P = upsLive; if (!P?.ups?.length) return '';
+  const cls = u => u.charge == null ? 'ok' : u.charge <= (u.charge_low ?? 10) ? 'bad' : u.charge < 50 ? 'warn' : 'ok';
+  const cards = P.ups.map(u => {
+    const bad = u.on_battery || u.state === 'battery low' || u.state === 'shutting down';
+    const extra = u.flags.filter(f => !['on mains', 'on battery', 'charging', 'discharging'].includes(f));
+    return `<div class="vol"><div class="vt"><b><span class="dot ${bad ? 'bad' : u.state === 'on mains' ? 'ok' : 'warn'}"></span> ${esc(u.name)}</b>
+      <span${bad ? ' style="color:#ff8b8e"' : ''}>${esc(u.state)}${u.flags.includes('charging') ? ', charging' : ''}${u.runtime ? ` · ${etaText(u.runtime)} of battery` : ''}</span></div>
+      ${u.charge != null ? `<div class="vbar"><i class="${cls(u)}" style="width:${Math.min(100, u.charge).toFixed(1)}%"></i><em>${u.charge.toFixed(0)}%</em></div>` : ''}</div>
+      <div class="dk">${u.load != null ? `Load ${u.load.toFixed(0)}%` : ''}${u.power_w != null ? ` · ${u.power_estimated ? '≈' : ''}${u.power_w.toFixed(0)} W${u.power_nominal_w ? ` of ${u.power_nominal_w.toFixed(0)} W` : ''}` : ''}${u.input_v != null ? ` · mains ${u.input_v.toFixed(0)} V` : ''}${u.battery_v != null ? ` · battery ${u.battery_v.toFixed(1)} V` : ''}</div>
+      <div class="dk">${[u.battery_date && `battery from ${esc(u.battery_date.replaceAll('/', '-'))}`, u.transfer_reason && `last switch to battery: ${esc(u.transfer_reason)}`,
+        u.test_result && !/no test/i.test(u.test_result) && `self-test: ${esc(u.test_result)}`].filter(Boolean).join(' · ')}</div>
+      ${extra.length ? `<div class="dk" style="color:#e8b23a">${extra.map(esc).join(' · ')}</div>` : ''}`;
+  }).join('');
+  const charts = `${chart('Power draw', 'p-upsw', [{ key: 'ups_w', color: '#e8c35a', label: 'power' }], { fmt: v => `${v.toFixed(0)} W` })}
+    ${chart('Battery charge', 'p-upsc', [{ key: 'ups_charge', color: '#00c9a0', label: 'charge' }], { max: 100, fmt: fmtPct })}`;
+  return `<div class="stor">${own ? '' : '<div class="grp">UPS</div>'}${cards}${charts.trim() ? `<div class="grp" style="margin-top:8px">Last 24 hours</div>${charts}` : ''}</div>`;
+}
 function vpnHTML() {
   const v = vpnLive; if (!v?.servers?.length) return '';
   const on = v.servers.filter(x => x.state === 'started');
@@ -929,6 +980,7 @@ function gwChartsHTML() {
 }
 // a device's details panel: the sections of every source drawn on it
 const popupHTML = n => (n.id === srvId ? srvChartsHTML() + storageHTML() : '')
+  + (n.id === upsId ? upsHTML(n.kind === 'ups') : '')
   + (n.id === trId ? downloadsHTML() + torrentHTML() : '')
   + (n.id === srvId ? containerListHTML() : '')
   + (n.id === gwId ? gwChartsHTML() + vpnHTML() + dnsHTML() + deviceListHTML() : '')
@@ -969,13 +1021,13 @@ function buildTopology() {
     }
     const lab = label(nodeLabelHTML(n), hostOf(n) ? 'node-label guest' : 'node-label', g.userData.labelY);
     g.add(lab); g.userData.labelEl = lab.element; g.userData.nodeId = n.id;
-    g.userData.hasPopup = !!guests[n.id] || n.id === srvId || n.id === gwId || (n.id === trId && !!trLive);   // click opens the details panel
+    g.userData.hasPopup = !!guests[n.id] || n.id === srvId || n.id === gwId || (n.id === trId && !!trLive) || (n.id === upsId && !!upsLive);   // click opens the details panel
     nodes[n.id] = g; topoGroup.add(g);
   }
   topo.links.forEach((l, i) => {
     if (!has(l.a) || !has(l.b)) return;
-    const c = arc(portOf(l.a), portOf(l.b), 1.2);
-    const m = cable(c, C.cable, .07, 1, topoGroup); m.userData.linkIndex = i; linkMeshes.push(m);
+    const usb = l.type === 'usb', c = arc(portOf(l.a), portOf(l.b), usb ? .5 : 1.2);
+    const m = cable(c, usb ? C_USB : C.cable, usb ? .035 : .07, 1, topoGroup); m.userData.linkIndex = i; m.userData.base = usb ? C_USB : C.cable; linkMeshes.push(m);
     // fat invisible hit target so thin cables are easy to click
     const hit = new THREE.Mesh(new THREE.TubeGeometry(c, 24, .45, 6, false), new THREE.MeshBasicMaterial({ visible: false }));
     hit.userData.linkIndex = i; m.add(hit);
@@ -1514,6 +1566,8 @@ function syncLive(st) {
   const gid = st.cfg.server ? nodeFor(st.cfg.server.id) : null;
   if (gid !== srvId) { srvId = gid; autoSig = '#'; }
   trId = trLive ? nodeFor(trLive.source) : null;
+  const uid = upsLive ? nodeFor(upsLive.source) : null;
+  if (uid !== upsId) { upsId = uid; autoSig = '#'; }
   document.getElementById('lg-tr').hidden = !st.cfg.torrents;
   document.getElementById('lg-tun').hidden = !srvLive?.tunnel;
   document.getElementById('lg-vpn').hidden = !vpnLive?.conns?.length;
@@ -1558,7 +1612,7 @@ function setDim(group, dim) {
 
 // particles on the cable between `id` and `other` (or its first cable), towards the dominant direction
 function rateFlow(key, id, other, outBps, inBps) {
-  const link = id && outBps != null && topo.links.find(l => (l.a === id || l.b === id) && (!other || l.a === other || l.b === other));
+  const link = id && outBps != null && netLinks().find(l => (l.a === id || l.b === id) && (!other || l.a === other || l.b === other));
   const mbps = link ? (outBps + inBps) / 1e6 : 0, out = outBps >= inBps;
   let f = gflows.get(key);
   if (f && (mbps < .05 || f.out !== out || f.link !== link)) { removeFlow(f); gflows.delete(key); f = null; }
@@ -1583,7 +1637,7 @@ function syncPorts() {
       const hop = route(gwId, n.id)?.[1]; if (hop) votes[hop] = (votes[hop] || 0) + 1;
     }
     const next = Object.keys(votes).sort((a, b) => votes[b] - votes[a])[0];
-    const link = next && topo.links.find(l => (l.a === gwId && l.b === next) || (l.b === gwId && l.a === next));
+    const link = next && netLinks().find(l => (l.a === gwId && l.b === next) || (l.b === gwId && l.a === next));
     if (!link) continue;
     rateFlow('#port' + p.id, gwId, next, p.tx_bps, p.rx_bps);
     used.add(link);
@@ -2090,6 +2144,7 @@ function renderStatusCards(st) {
       <div class="stats"><div><b>${n('ok') + n('bad')}</b><span>Running</span></div><div><b>${cs.filter(c => c.status === 'healthy').length}</b><span>Healthy</span></div>
         <div><b class="${n('bad') ? 'bad' : ''}">${n('bad')}</b><span>Unhealthy</span></div><div><b>${n('off')}</b><span>Stopped</span></div></div>
       ${gl.storage?.volumes?.length ? `<div class="grp">Storage</div>${volumeBarsHTML(gl.storage, true)}` : ''}
+      ${upsLive?.ups?.length && upsId && (upsId === srvId || topo.links.some(l => (l.a === upsId && l.b === srvId) || (l.b === upsId && l.a === srvId))) ? `<div class="grp">UPS</div>${upsLive.ups.map(u => `<div class="hs one-l"><span class="upsl"${u.on_battery ? ' style="color:#ff8b8e"' : ''}>${u.on_battery ? '⚡ ' : ''}${esc(u.state)}${u.charge != null ? ` · ${u.charge.toFixed(0)}%` : ''}</span> <span style="color:var(--muted)">${u.power_w != null ? `· ${u.power_estimated ? '≈' : ''}${u.power_w.toFixed(0)} W ` : ''}${u.runtime ? `· ${etaText(u.runtime)} of battery` : ''}</span></div>`).join('')}` : ''}
       ${trLive || gl.tunnel ? `<div class="grp">Internet traffic</div>` : ''}
       ${trLive ? `<div class="hs one-l"><span class="tr">Torrents ↓${fmtRate(trLive.dl_bps)} ↑${fmtRate(trLive.ul_bps)}</span> <span style="color:var(--muted)">· ${trLive.seeding} seeding${trLive.downloading ? ` · ${trLive.downloading} downloading` : ''}</span></div>
         ${spark('tr', [{ key: 'tr_ul', color: C_TR, label: 'up' }, { key: 'tr_dl', color: '#e3c8fb', label: 'down' }], { h: 18 })}` : ''}
@@ -2170,6 +2225,7 @@ function ingest(r) {
   portLive = first('switch_ports')?.ports || null;
   vpnLive = first('vpn');
   trLive = first('torrents');
+  upsLive = first('power');
   const mm = up('media_manager'); queueLive = mm.length ? mm.flatMap(e => e.queue) : null;
   hvLive = first('hypervisor');
   // the server: host metrics, with storage / containers / tunnel preferably from the same source
@@ -2193,14 +2249,14 @@ function ingest(r) {
            streams: (R.media_server || []).flatMap(e => e.streams || []),
            media: r.media && (r.media.recent.length || r.media.upcoming.length) ? r.media : null,
            cfg: { gateway: cfg('gateway'), lan: cfg('lan_devices'), server: cfg('host'), hypervisor: cfg('hypervisor'),
-                  torrents: cfg('torrents'), queue: cfg('media_manager') } };
+                  torrents: cfg('torrents'), queue: cfg('media_manager'), power: cfg('power') } };
 }
 // the node a source is drawn on (alerts name their source), if it has a details panel
 function nodeOfSource(sid) {
   const s = lastState?.sources.find(x => x.id === sid); if (!s) return null;
   const any = (...k) => k.some(x => s.roles.includes(x));
   const id = any('hypervisor') ? Object.keys(hvNodeLive)[0] : any('host', 'storage', 'containers', 'remote_access') ? srvId
-    : any('torrents') ? trId : any('gateway', 'lan_devices', 'switch_ports', 'vpn', 'dns') ? gwId : nodeFor(sid);
+    : any('torrents') ? trId : any('power') ? upsId : any('gateway', 'lan_devices', 'switch_ports', 'vpn', 'dns') ? gwId : nodeFor(sid);
   return id && nodes[id]?.userData.hasPopup ? id : null;
 }
 
@@ -2247,7 +2303,7 @@ function msg(text, cls = '') { $('ed-msg').textContent = text; $('ed-msg').class
 function hint(text) { $('ed-hint').textContent = text || 'Click a device or cable to edit it. Drag a device to move it.'; }
 
 function refreshSelection() {
-  for (const m of linkMeshes) m.material.color.set(sel?.type === 'link' && sel.i === m.userData.linkIndex ? 0xf2c14b : C.cable);
+  for (const m of linkMeshes) m.material.color.set(sel?.type === 'link' && sel.i === m.userData.linkIndex ? 0xf2c14b : m.userData.base ?? C.cable);
   const nodeSel = editing && sel?.type === 'node' && has(sel.id) && topo.nodes.some(n => n.id === sel.id);
   const ringSel = editing && sel?.type === 'node' && has(sel.id);
   selRing.visible = !!ringSel || !!(connectFrom && has(connectFrom));
@@ -2279,6 +2335,7 @@ function refreshSelection() {
     const l = topo.links[sel.i], nm = id => topo.nodes.find(n => n.id === id)?.name || id;
     $('l-ends').textContent = `${nm(l.a)} ↔ ${nm(l.b)}`;
     if (document.activeElement !== $('l-label')) $('l-label').value = l.label || '';
+    $('l-type').value = l.type || '';
   }
 }
 function select(s) { sel = s; refreshSelection(); }
@@ -2442,6 +2499,11 @@ function deleteSelection() {
 $('f-del').onclick = $('l-del').onclick = deleteSelection;
 $('l-label').oninput = () => { if (sel?.type !== 'link') return; topo.links[sel.i].label = $('l-label').value; setDirty(); };
 $('l-label').onchange = () => rebuild();
+$('l-type').onchange = () => {
+  if (sel?.type !== 'link') return;
+  const l = topo.links[sel.i]; if ($('l-type').value) l.type = $('l-type').value; else delete l.type;
+  setDirty(); rebuild(); refreshSelection();
+};
 
 async function discard() { await loadTopology(); setDirty(false); sel = null; rebuild(); msg('Changes discarded.'); }
 $('ed-discard').onclick = () => { if (!dirty || confirm('Discard unsaved layout changes?')) discard(); };
@@ -2497,7 +2559,8 @@ renderer.domElement.addEventListener('pointerdown', e => {
     if (hit?.type !== 'node') return;
     if (connectFrom === null) { connectFrom = hit.id; hint('…now click the device to connect it to.'); refreshSelection(); return; }
     if (hit.id !== connectFrom && !topo.links.some(l => (l.a === connectFrom && l.b === hit.id) || (l.b === connectFrom && l.a === hit.id))) {
-      topo.links.push({ a: connectFrom, b: hit.id, label: '' }); setDirty();
+      const ups = [connectFrom, hit.id].some(id => findNode(id)?.kind === 'ups');
+      topo.links.push(ups ? { a: connectFrom, b: hit.id, label: 'USB', type: 'usb' } : { a: connectFrom, b: hit.id, label: '' }); setDirty();
     }
     connectFrom = undefined; $('ed-connect').classList.remove('on'); hint();
     rebuild(); select({ type: 'link', i: topo.links.length - 1 });
@@ -2532,6 +2595,7 @@ function renderPopup() {
     : isGl
     ? (H ? `Docker containers · ${H.hostname} · ${H.os} · ${H.cpu_name} · up ${H.uptime}` : `${cfg.server?.title || 'Server'} unreachable`)
     : n.id === trId && !hvNodeLive[n.id] && !allNodes().some(k => k.host === n.id) ? `Torrents & downloads · ${cfg.torrents?.title || ''}`
+    : n.id === upsId && !hvNodeLive[n.id] && !allNodes().some(k => k.host === n.id) ? [upsLive?.ups?.[0]?.mfr, upsLive?.ups?.[0]?.model].filter(Boolean).join(' ') || cfg.power?.title || 'UPS'
     : `Containers & VMs${hvNodeLive[n.id] ? ' · node ' + hvNodeLive[n.id].node : ''}`;
   $('popup-body').innerHTML = popupHTML(n);
 }
@@ -2763,6 +2827,14 @@ function animate() {
   const zf = camera.zoom < .68;
   if (zf !== lastZoomFar) { lastZoomFar = zf; document.body.classList.toggle('zoom-far', zf); }
   for (const n of Object.values(nodes)) for (const m of n.userData.spin || []) m.rotation.y += dt * .15;
+  if (upsId && nodes[upsId]?.userData.ups) {
+    const { segs, st } = nodes[upsId].userData.ups, u = upsLive?.ups?.[0];
+    const blink = Math.sin(t * 6) > 0, low = u && (u.state === 'battery low' || (u.charge ?? 100) <= (u.charge_low ?? 10));
+    const col = !u ? 0x4a5160 : low ? 0xef5b5b : u.on_battery ? 0xe8b23a : 0x00c9a0;
+    const lit = u ? Math.max(1, Math.ceil((u.charge ?? 0) / 20)) : 0;
+    segs.forEach((m, i) => m.material.color.set(i < lit ? (u.on_battery && i === lit - 1 && !blink ? 0x2a2f38 : col) : 0x2a2f38));
+    st.material.color.set(!u ? 0x4a5160 : u.on_battery ? (blink ? col : 0x2a2f38) : 0x00c9a0);
+  }
   for (const l of leds) {
     const on = Math.sin(t * l.rate + l.phase) > -0.3 ? 1 : .25;
     l.m.material.color.copy(l.color).multiplyScalar(on);

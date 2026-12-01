@@ -99,6 +99,16 @@ password = "${ADGUARD_1_PASS}"
 # user = "admin"
 # password = "${ADGUARD_2_PASS}"
 
+# ---- UPS -------------------------------------------------------------------
+
+# A UPS through a NUT server, e.g. OpenMediaVault's nut plugin with "Remote monitoring" on.
+# [[integration]]
+# type = "nut"
+# host = "192.168.1.10"                   # the machine the UPS is plugged into
+# ups = "ups"                             # the UPS name on that server; default: all of them
+# username = "monuser"                    # only if your upsd asks for a login
+# password = "${NUT_PASS}"
+
 # ---- Advanced ------------------------------------------------------------
 
 # Measured throughput of Jellyfin streams (conntrack). Needs the Docker host, root / NET_ADMIN and docker.sock.
