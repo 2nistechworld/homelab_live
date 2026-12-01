@@ -1807,16 +1807,47 @@ function clearDocker() {
   docker = null;
 }
 // concentric arcs around the NAS, on the side where they hide the least (other devices, the NAS label, panels)
-function dockerSlots(center, baseAngle, n) {
-  const pts = []; let rem = n, ring = 0;
-  while (rem > 0) {
-    const r = 4.4 + ring * 2.15, span = 2.6, cap = Math.floor(r * span / 1.9) + 1, cnt = Math.min(rem, cap);
-    const step = cnt > 1 ? Math.min(span / (cnt - 1), 1.9 / r) : 0;
-    for (let i = 0; i < cnt; i++) { const a = baseAngle + (i - (cnt - 1) / 2) * step; pts.push({ p: new THREE.Vector3(center.x + Math.cos(a) * r, 0, center.z + Math.sin(a) * r), ring }); }
-    rem -= cnt; ring++;
+// whale positions on arcs around the NAS; spots where free(p) is false (on a device or a cable) are skipped
+function dockerSlots(center, baseAngle, n, free = () => true) {
+  const pts = []; let ring = 0;
+  while (pts.length < n) {
+    const r = 4.4 + ring * 2.15, span = 2.6, cap = Math.floor(r * span / 1.9) + 1, cnt = Math.min(n - pts.length, cap);
+    const step = cnt > 1 ? Math.min(span / (cnt - 1), 1.9 / r) : 1.9 / r;
+    // the arc's spots, from the middle outwards, widened as far as needed to find cnt free ones
+    for (let i = 0, got = 0; got < cnt && i < 4 * cap; i++) {
+      const k = i % 2 ? (i + 1) / 2 : -i / 2, a = baseAngle + (k + (cnt % 2 ? 0 : .5)) * step;
+      const p = new THREE.Vector3(center.x + Math.cos(a) * r, 0, center.z + Math.sin(a) * r);
+      if (ring > 12 || free(p)) { pts.push({ p, ring }); got++; }
+    }
+    ring++;
   }
   return pts;
 }
+// convex hull of floor points (monotone chain), counter-clockwise
+function hull2(ps) {
+  const p = ps.map(v => [v.x, v.z]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (p.length < 3) return p;
+  const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]), lo = [], up = [];
+  for (const q of p) { while (lo.length > 1 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (const q of [...p].reverse()) { while (up.length > 1 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+// is the floor point (x, z) inside the hull, or within `pad` of it?
+function nearHull(h, x, z, pad) {
+  if (h.length < 3) return false;
+  let inside = true;
+  for (let i = 0; i < h.length; i++) {
+    const a = h[i], b = h[(i + 1) % h.length];
+    if ((b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0]) < 0) inside = false;
+    if (segDist({ x, z }, { x: a[0], z: a[1] }, { x: b[0], z: b[1] }) < pad) return true;
+  }
+  return inside;
+}
+const segDist = (p, a, b) => {   // distance on the floor from p to the segment a-b
+  const dx = b.x - a.x, dz = b.z - a.z, L = dx * dx + dz * dz;
+  const t = L ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / L)) : 0;
+  return Math.hypot(p.x - a.x - t * dx, p.z - a.z - t * dz);
+};
 function buildDocker() {
   clearDocker();
   const nas = nodes[srvId], cs = [...srvLive.containers].sort((a, b) => a.name.localeCompare(b.name)), n = cs.length;
@@ -1828,6 +1859,16 @@ function buildDocker() {
     const a = nodes[l.a].position, b = nodes[l.b].position;
     for (let i = 1; i < 8; i++) others.push(a.clone().lerp(b, i / 8).setY(0));
   }
+  // no whale on a device (its footprint + a margin) or on a cable
+  const solid = Object.entries(nodes).filter(([id, g]) => id !== srvId && !g.userData.guest).map(([, g]) => {
+    const bx = new THREE.Box3().setFromObject(g), c = bx.getCenter(new THREE.Vector3()), sz = bx.getSize(new THREE.Vector3());
+    return { x: c.x, z: c.z, hx: sz.x / 2 + 1.2, hz: sz.z / 2 + 1.2 };
+  }).concat([...wifiDevs.values(), ...vpnDevs.values()].map(w => ({ x: w.g.position.x, z: w.g.position.z, hx: 1.4, hz: 1.4 })));
+  const segs = topo.links.filter(l => has(l.a) && has(l.b)).map(l => [nodes[l.a].position, nodes[l.b].position]);
+  // seen from the camera, a whale just behind a device is drawn over it and its label: block that strip too
+  const fwd = new THREE.Vector3(); camera.getWorldDirection(fwd); fwd.y = 0; fwd.normalize();
+  const inSolid = (x, z) => solid.some(o => Math.abs(x - o.x) < o.hx && Math.abs(z - o.z) < o.hz);
+  const free = p => ![0, -1, -2, -3, -4].some(t => inSolid(p.x + fwd.x * t, p.z + fwd.z * t)) && !segs.some(([a, b]) => segDist(p, a, b) < 1.1);
   const scr = [];
   for (const id of ['left', 'popup', 'bottombar', 'alerts']) {
     const e = document.getElementById(id); if (!e || e.hidden || (id === 'left' && prefs.hudCollapsed)) continue;
@@ -1838,7 +1879,7 @@ function buildDocker() {
   const nr = projRect(nas); if (nr) hide.push({ x0: nr.x0 - 16, x1: nr.x1 + 16, y0: nr.y0 - 16, y1: nr.y1 + 16 });
   let best = 0, bestCost = Infinity;
   for (let k = 0; k < 36; k++) {
-    const a = k / 36 * Math.PI * 2, pts = dockerSlots(nas.position, a, n);
+    const a = k / 36 * Math.PI * 2, pts = dockerSlots(nas.position, a, n, free);
     let cost = 0;
     for (const { p } of pts) {
       const d = Math.min(12, ...others.map(o => Math.hypot(p.x - o.x, p.z - o.z)));
@@ -1849,10 +1890,13 @@ function buildDocker() {
       else if (hide.some(inR)) cost += 60;
       else if (scr.some(inR)) cost += 30;
     }
+    // the Docker zone is drawn around the whales: it must not take in another device
+    const h = hull2(pts.map(q => q.p));
+    for (const o of solid) if (nearHull(h, o.x, o.z, 1.4 + Math.max(o.hx, o.hz) - 1.2)) cost += 2000;
     if (cost < bestCost) { bestCost = cost; best = a; }
   }
   const grp = new THREE.Group(); dockerGroup.add(grp);
-  const slots = dockerSlots(nas.position, best, n), cubes = new Map(), from = portOf(srvId);
+  const slots = dockerSlots(nas.position, best, n, free), cubes = new Map(), from = portOf(srvId);
   cs.forEach((c, i) => {
     const m = whaleModel(); m.g.position.copy(slots[i].p); m.g.userData.dockName = c.name; m.g.scale.setScalar(.001);
     const lab = label('', 'wifi-label dk', m.g.userData.labelY); m.g.add(lab);
