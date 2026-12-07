@@ -462,8 +462,29 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, f.read(), MIME.get(os.path.splitext(full)[1], "application/octet-stream"))
         return self._send(404, b"not found\n", "text/plain")
 
+    def accept_linux_traffic(self, source_id):
+        source = next((s for s in SOURCES if s.kind == "linux_traffic" and s.id == source_id), None)
+        if source is None:
+            return self._send(404, b"", "text/plain")
+        auth = self.headers.get("Authorization", "").encode()
+        expected = ("Bearer " + source.cfg["token"]).encode()
+        if not hmac.compare_digest(auth, expected):
+            return self._send(401, b"", "text/plain")
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 1024:
+                raise ValueError("invalid sample size")
+            self.connection.settimeout(5)
+            source.accept(json.loads(self.rfile.read(length)))
+        except (OSError, ValueError):
+            return self._send(400, b"", "text/plain")
+        return self._send(204, b"", "text/plain")
+
     def do_POST(self):
         path = self.path.split("?", 1)[0]
+        endpoint = re.fullmatch(r"/api/linux-traffic/([A-Za-z0-9_.-]{1,64})", path)
+        if endpoint:
+            return self.accept_linux_traffic(endpoint.group(1))
         if path != "/api/topology":
             return self._send(404, b"not found\n", "text/plain")
         if EDIT_PASSWORD and not hmac.compare_digest(self.headers.get("X-Edit-Password", ""), EDIT_PASSWORD):
