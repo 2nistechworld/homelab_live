@@ -141,7 +141,9 @@ integration is skipped; the others keep running.
 ## Receiving host telemetry
 
 The `linux_traffic` integration accepts samples from a reporting host. Set the source ID used in the
-upload URL and the topology node ID used to identify the host in `/api/state`.
+upload URL and the topology node ID used to display telemetry on that device. The sidebar shows
+live rates and available CPU, RAM, and Wi-Fi metrics. Click the card or device in the map to see
+its details.
 
 ```toml
 [[integration]]
