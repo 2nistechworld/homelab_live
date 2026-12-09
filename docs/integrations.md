@@ -105,6 +105,27 @@ Wi-Fi devices are drawn around the device your source is placed on, active ones 
   media_type, play_method, video_codec, resolution, progress (0-1), poster, measured (None)}], "recent": [{app, kind ("movie" / "series"), title, year, sub, added (epoch), poster}]}`
 - `media_manager`: `{"queue": [{app, title, year, episode, release, status, state, client, size, progress, timeleft, poster, warnings}], "upcoming": [{app, kind, title, year, sub, when (epoch), poster}]}`
 
+### pools, sensors, container_info: extras for a server
+
+Shown on the server node, next to its `host` / `storage` / `containers` data (`ip` places them):
+
+- `pools`: `{ip, arc (ZFS cache, bytes), "pools": [{`**`name`**`, `**`health`**` ("ONLINE"…), type, size, used, free, percent, scrub, status}]}`, matched to the storage volumes by name
+- `sensors`: `{ip, "temps": [{name, value °C, kind ("cpu" / "nvme" / "other"), drive (true: one figure per drive)}]}`
+- `container_info`: `{ip, "containers": [{`**`name`**`, update (image update available), health, image, status}]}`, matched to the containers by name
+
+### proxy: reverse proxy
+
+Shown on the server node and its Docker view (`ip` places it): `{ip, name, version, container (the proxy's own
+container name), "routes": [{`**`name`**`, `**`service`**`, `**`domains`**`, tls, port, status, errors, backends: [{url, status}],
+probe: {code, ms, ok, error} (a request through the proxy), cert: {expires (epoch), issuer, error}}]}`. Routes are
+matched to the containers by `name`, then `service` (without a `-compose` suffix), then by prefix.
+
+### container_net: Docker networks
+
+Shown in the server's Docker view (`ip` places it): `{ip, "networks": [{`**`name`**`, driver, `**`internal`**`, subnet}],
+"containers": [{`**`name`**`, state, project, service, `**`networks`**` (names), mode ("host" / "none" / "container:…" or ""),
+`**`depends`**` (container names, from the compose depends_on label)}]}`. Never include environment variables.
+
 ### power: UPS
 
 `{ip (the NUT server, to place it on a device), "ups": [{`**`id`**`, `**`name`**`, `**`state`**` ("on mains", "on battery", "battery low", "off"…), `**`on_battery`**`, `**`charge`**` (%), runtime (s),

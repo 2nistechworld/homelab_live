@@ -120,6 +120,8 @@ ROLES = {
     "media_manager": "download queue and upcoming releases (Sonarr / Radarr)",
     "torrents":      "a torrent client's rates and busiest torrents",
     "dns":           "a DNS filter's queries, blocks and per-client counts",
+    "proxy":         "a reverse proxy: the domains it publishes, the container behind each, whether they answer, certificates",
+    "container_net": "Docker networks: which containers share which network, internal (no internet) networks, compose dependencies",
     "flow_meter":    "measured bits/s sent to each peer IP (conntrack)",
 }
 

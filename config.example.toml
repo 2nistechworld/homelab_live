@@ -99,6 +99,32 @@ password = "${ADGUARD_1_PASS}"
 # user = "admin"
 # password = "${ADGUARD_2_PASS}"
 
+# ---- Beszel ----------------------------------------------------------------
+
+# Adds ZFS pool health, the ZFS cache, NVMe temperatures and container updates to the server (Glances stays the
+# live source). Use a Beszel user with the readonly role that the server is shared with.
+# [[integration]]
+# type = "beszel"
+# url = "http://192.168.1.10:8090"
+# username = "${BESZEL_USER}"
+# password = "${BESZEL_PASS}"
+
+# ---- Traefik ---------------------------------------------------------------
+
+# The containers behind a Traefik reverse proxy: domain -> container, whether each answers, certificate expiry.
+# Needs the Traefik API (--api.insecure=true, port 8080, or api@internal behind basic auth).
+# [[integration]]
+# type = "traefik"
+# url = "http://192.168.1.10:8080"
+# username = "admin"                  # only if the API is behind basic auth
+# password = "${TRAEFIK_PASS}"
+
+# Docker networks and compose dependencies (each app's backends, internal networks), through a read-only socket
+# proxy (tecnativa/docker-socket-proxy with CONTAINERS=1, NETWORKS=1, POST=0). Never the Docker socket itself.
+# [[integration]]
+# type = "docker"
+# url = "http://192.168.1.10:2375"
+
 # ---- UPS -------------------------------------------------------------------
 
 # A UPS through a NUT server, e.g. OpenMediaVault's nut plugin with "Remote monitoring" on.

@@ -108,6 +108,13 @@
   .node-label .live.ups { color: #e8c35a; }
   .node-label .live.ups.bad { color: #ff8b8e; font-weight: 600; }
   .upsl { color: #e8c35a; }
+  .ph { font-size: 9.5px; font-weight: 600; letter-spacing: .03em; padding: 0 5px; border-radius: 6px; margin-left: 6px; vertical-align: 1px; }
+  .ph.ok { color: #3fcf8e; background: rgba(63,207,142,.12); } .ph.bad { color: #ff8b8e; background: rgba(239,91,91,.18); }
+  .upd { color: #7ab8ff; font-weight: 700; margin-left: 4px; cursor: help; }
+  .wifi-label.dk.px b { color: #ffc23d; font-size: 13px; opacity: 1 !important; } .wifi-label.dk.px .pxs { display: block; font-style: normal; font-weight: 500; font-size: 10px; color: #e9d29a; }
+  .shd { margin-left: 4px; color: #b48cff; cursor: help; } .shd .sh { vertical-align: -1px; }
+  .wifi-label.dk.bk b { font-size: 10px; }
+  .lock { margin-left: 4px; color: #ffc23d; cursor: help; } .lock .lk { vertical-align: -1px; } .lock.bad { color: #ff8b8e; font-weight: 700; }
   .wifi-label { font-size: 10.5px; text-align: center; pointer-events: none; color: var(--muted); text-shadow: 0 1px 3px #000, 0 0 6px #000; white-space: nowrap; }
   .wifi-label:not(.active):not(.hover) b { opacity: 0; } .wifi-label b { transition: opacity .15s; }
   .wifi-label b { display: block; color: var(--text); font-weight: 500; max-width: 120px; overflow: hidden; text-overflow: ellipsis; margin: 0 auto; }
@@ -731,6 +738,8 @@ function route(from, to) {
 const topoGroup = new THREE.Group(); scene.add(topoGroup);
 let topo, nodes = {}, linkMeshes = [];
 const C_USB = 0x8a93a6;   // USB cable (UPS -> the machine it protects)
+const C_PX = 0xffc23d;    // reverse proxy -> the containers it publishes (gold: no other gold in the Docker view)
+const LOCK = '<svg class="lk" width="8" height="10" viewBox="0 0 8 10"><rect x="0" y="4" width="8" height="6" rx="1.2" fill="currentColor"/><path d="M1.9 4.2V2.9a2.1 2.1 0 0 1 4.2 0v1.3" stroke="currentColor" stroke-width="1.3" fill="none"/></svg>';
 const linkLabelEls = new Map();   // link -> its text label (CSS2DObject)
 let autoNodes = [], autoSig = '', guestLive = {}, hvNodeLive = {}, openList = null;   // openList: host whose guest popup is shown   // Proxmox: auto-detected guests + live data by node id
 const allNodes = () => [...topo.nodes, ...autoNodes];
@@ -758,12 +767,15 @@ function connText(h) {
   return h.conn === 'ethernet' ? 'Ethernet' : (h.conn || '');
 }
 let trLive = null, trId = null;   // torrents role and the node the client runs on
-let upsLive = null, upsId = null;   // power role (UPS) and the node it is drawn on
+let upsLive = null, upsId = null;
+let bzPools = null, bzSens = null, bzCont = null;   // from a monitoring hub (Beszel): ZFS pools + ARC, all temperatures, container updates
+let cnLive = null;   // Docker networks (socket proxy): who shares which network, internal networks, compose dependencies
+let pxLive = null;   // reverse proxy (Traefik): the domains it publishes, the container behind each, whether they answer
 let srvId = null, srvLive = null;   // node showing a server's host metrics, storage and containers, and their live data
 // "Data from": topo.sources maps a source id to the node it is drawn on (null = none). Sources not in it are placed
 // automatically: by the older layout roles, by the gateway role, or by their IP in a device's details.
 const srcById = id => lastState?.sources.find(s => s.id === id) || null;
-const DRAWN = ['media_server', 'gateway', 'lan_devices', 'switch_ports', 'vpn', 'host', 'storage', 'containers', 'remote_access', 'torrents', 'hypervisor', 'power'];
+const DRAWN = ['media_server', 'gateway', 'lan_devices', 'switch_ports', 'vpn', 'host', 'storage', 'containers', 'remote_access', 'torrents', 'hypervisor', 'power', 'pools', 'sensors', 'container_info', 'proxy', 'container_net'];
 const isDrawn = s => s.roles.some(r => DRAWN.includes(r));
 const nodeWithIp = ip => ip ? topo.nodes.find(n => (n.sub || '').split(/[\s·,]+/).includes(ip))?.id ?? null : null;
 const isPinned = sid => !!topo.sources && Object.hasOwn(topo.sources, sid);
@@ -772,6 +784,9 @@ function autoNodeFor(s) {
   if (R.includes('media_server')) return topo.media_servers?.[s.kind] ?? null;
   if (R.includes('host')) return (has(topo.glances) ? topo.glances : null) ?? nodeWithIp(srvLive?.source === s.id ? srvLive.host?.ip : null);
   if (R.includes('torrents')) return nodeWithIp(trLive?.source === s.id ? trLive.ip : null) ?? srvId;
+  if (R.some(r => ['pools', 'sensors', 'container_info'].includes(r))) return nodeWithIp((bzPools || bzSens || bzCont)?.ip) ?? srvId;
+  if (R.includes('proxy')) return nodeWithIp(pxLive?.source === s.id ? pxLive.ip : null) ?? srvId;
+  if (R.includes('container_net')) return nodeWithIp(cnLive?.source === s.id ? cnLive.ip : null) ?? srvId;
   if (R.includes('power')) return topo.nodes.find(n => n.kind === 'ups')?.id ?? nodeWithIp(upsLive?.source === s.id ? upsLive.ip : null) ?? srvId;
   if (R.includes('hypervisor')) return topo.nodes.find(n => n.kind === 'hypervisor' && !hostOf(n))?.id ?? null;
   if (R.some(r => ['gateway', 'lan_devices', 'switch_ports', 'vpn', 'dns'].includes(r))) return topo.gateway ?? null;
@@ -810,6 +825,7 @@ function nodeLabelHTML(n) {
   if (n.id === srvId && srvLive) {
     const H = srvLive.host, nic = H.nic;
     live = `<span class="live">CPU ${H.cpu.toFixed(0)}% · RAM ${gb(H.mem_used)}/${gb(H.mem_total)} GB${H.temp != null ? ` · ${H.temp.toFixed(0)}°C` : ''}</span>`
+      + (bzPools || bzSens ? `<span class="live more">${[nvmeText().slice(3), bzPools?.arc && `ZFS cache ${gb(bzPools.arc)} GB`, bzPools?.pools?.length && `${bzPools.pools.filter(p => p.health === 'ONLINE').length}/${bzPools.pools.length} pools online`].filter(Boolean).join(' · ')}</span>` : '')
       + (nic ? `<span class="live more">${esc(nic.name)} ↓${fmtRate(nic.rx_bps)} ↑${fmtRate(nic.tx_bps)}</span>` : '')
       + (trLive && trId === n.id ? `<span class="live tr more">Torrents ↓${fmtRate(trLive.dl_bps)} ↑${fmtRate(trLive.ul_bps)} · ${trLive.seeding} seeding</span>` : '')
       + (srvLive.tunnel ? `<span class="live more" style="color:#ff6fae">Remote access ${srvLive.tunnel.running ? `↓${fmtRate(srvLive.tunnel.rx_bps)} ↑${fmtRate(srvLive.tunnel.tx_bps)}` : esc(srvLive.tunnel.status)}</span>` : '')
@@ -837,8 +853,137 @@ const tb = b => b >= 1e12 ? `${(b / 1e12).toFixed(b >= 1e13 ? 1 : 2)} TB` : `${(
 const fillClass = p => p >= 90 ? 'bad' : p >= 80 ? 'warn' : 'ok';
 const FILLCOL = { ok: 0x00c9a0, warn: 0xe8b23a, bad: 0xef5b5b };
 const diskTotals = st => (st?.disks || []).reduce((a, d) => [a[0] + d.read_bps, a[1] + d.write_bps], [0, 0]);
+const poolOf = name => bzPools?.pools?.find(p => p.name.toLowerCase() === String(name).toLowerCase()) || null;
+const poolBadge = (p, compact) => !p ? '' : `<span class="ph ${p.health === 'ONLINE' ? 'ok' : 'bad'}" title="ZFS pool health: ${esc(p.health || '?')}">${compact && p.health === 'ONLINE' ? '✓' : esc(p.health || '?')}</span>`;
+function scrubText(sc) {
+  if (!sc) return '';
+  if (typeof sc === 'string') return sc;
+  const st = sc.state || sc.status || sc.func || '', end = sc.end_time || sc.end || sc.finished;
+  const when = typeof end === 'number' ? new Date(end * (end < 1e12 ? 1000 : 1)).toLocaleDateString() : end ? String(end).slice(0, 10) : '';
+  return [st, when, sc.errors != null ? `${sc.errors} errors` : ''].filter(Boolean).join(' · ');
+}
+// temperatures beyond the CPU: one figure per NVMe drive (from the hub)
+const nvmeTemps = () => (bzSens?.temps || []).filter(t => t.drive);
+const nvmeText = () => { const n = nvmeTemps(); return n.length ? ` · NVMe ${n.map(t => t.value.toFixed(0)).join('/')}°C` : ''; };
+const arcText = () => bzPools?.arc ? ` · ZFS cache ${gb(bzPools.arc)} GB` : '';
+const updOf = name => bzCont?.containers?.find(c => c.name === name)?.update;
+const updMark = name => updOf(name) ? '<span class="upd" title="Image update available">⬆</span>' : '';
+// reverse proxy: the container behind each route, matched by name (router "radarr", service "radarr-compose" -> radarr;
+// "transmission" -> transmission-openvpn)
+let pxMatch = new Map(), pxSig = '', pxMap = new Map(), pxOf = null;   // route name -> container (cached), container -> current routes
+function proxyRoutes() {
+  const names = (srvLive?.containers || []).map(c => c.name);
+  const sig = JSON.stringify([names, (pxLive?.routes || []).map(r => [r.name, r.service])]);
+  if (sig !== pxSig) {
+    pxSig = sig; pxMatch = new Map(); pxOf = null;
+    const lc = names.map(n => n.toLowerCase()), sep = (a, b) => a.startsWith(b) && /[-_]/.test(a[b.length] || '');
+    for (const r of pxLive?.routes || []) {
+      const cands = [...new Set([r.name, r.service, r.service.replace(/[-_](compose|svc|service)$/i, '')].map(x => x.toLowerCase()).filter(Boolean))];
+      const pick = test => lc.map((n, i) => [n, i]).filter(([n]) => cands.some(c => test(n, c))).sort((a, b) => a[0].length - b[0].length)[0]?.[1] ?? -1;
+      let i = pick((n, c) => n === c);
+      if (i < 0) i = pick((n, c) => sep(n, c));   // transmission -> transmission-openvpn
+      if (i < 0) i = pick((n, c) => sep(c, n));   // immich_server-web -> immich_server
+      if (i >= 0) pxMatch.set(r.name, names[i]);
+    }
+  }
+  if (pxOf !== pxLive) {   // new data every poll: map to the current route objects (fresh probe results)
+    pxOf = pxLive; pxMap = new Map();
+    for (const r of pxLive?.routes || []) {
+      r.container = pxMatch.get(r.name) || null;
+      if (r.container) pxMap.set(r.container, [...(pxMap.get(r.container) || []), r]);
+    }
+  }
+  return pxMap;
+}
+const routesOf = name => pxLive ? proxyRoutes().get(name) || [] : [];
+const pxName = () => pxLive ? (srvLive?.containers || []).find(c => c.name === pxLive.container)?.name
+  ?? (srvLive?.containers || []).find(c => /traefik/i.test(c.name))?.name ?? null : null;
+const routeOk = r => !r.errors.length && (!r.probe || r.probe.ok) && !r.cert?.error;
+const routeWhy = r => r.errors.length ? 'configuration error' : r.cert?.error ? 'invalid certificate' : r.probe && !r.probe.ok ? (r.probe.code ? `HTTP ${r.probe.code}` : r.probe.error || 'no answer') : '';
+const certDays = r => r.cert?.expires ? (r.cert.expires - Date.now() / 1000) / 86400 : null;
+function lockMark(name) {
+  const rs = routesOf(name); if (!rs.length) return '';
+  const bad = rs.filter(r => !routeOk(r)), doms = rs.flatMap(r => r.domains).join(', ');
+  return bad.length ? `<span class="lock bad" title="${esc(doms)}: ${esc(routeWhy(bad[0]))}">⚠</span>` : `<span class="lock" title="${esc(doms)} · via ${esc(pxLive.name)}">${LOCK}</span>`;
+}
+// Docker networks: an app's private backends (on an internal network with it, or a compose dependency only it uses)
+// are drawn as small whales behind it on violet cables; small shared networks (a mail relay, a notifier) as thin
+// cables in their own colour, from the container only on that network to each one using it
+const C_BK = 0xb48cff;
+const NETCOL = [0x4fd1c5, 0xff8fc7, 0xffa86b, 0xd8ee6a];
+const SHIELD = '<svg class="sh" width="9" height="10" viewBox="0 0 9 10"><path d="M4.5 .4 8.4 1.9v3c0 2.4-1.7 4.2-3.9 4.9C2.3 9.1.6 7.3.6 4.9v-3z" fill="currentColor"/></svg>';
+let cnModel = null, cnKey = [];
+function netModel() {
+  const key = [cnLive, pxLive, srvLive?.containers];
+  if (cnModel && key.every((k, i) => k === cnKey[i])) return cnModel;
+  cnKey = key;
+  const m = cnModel = { parent: new Map(), kids: new Map(), side: [], nets: new Map(), of: new Map() };
+  if (!cnLive) return m;
+  const names = new Set((srvLive?.containers || []).map(c => c.name)), pxn = pxName(), pxr = pxLive ? proxyRoutes() : new Map();
+  for (const n of cnLive.networks) m.nets.set(n.name, n);
+  const cs = cnLive.containers.filter(c => names.has(c.name) && !c.mode);
+  for (const c of cs) m.of.set(c.name, c);
+  const pxNets = new Set(m.of.get(pxn)?.networks || []), isDefault = n => n === 'bridge' || /_default$/.test(n);
+  // an app: published by the proxy; without a proxy, anything that also has a network with internet access
+  const front = c => c.name !== pxn && (pxLive ? pxr.has(c.name) : c.networks.some(n => !m.nets.get(n)?.internal));
+  const set = (kid, par) => {
+    if (kid === par || m.parent.has(kid) || m.parent.has(par) || m.kids.has(kid)) return;
+    m.parent.set(kid, par); m.kids.set(par, [...(m.kids.get(par) || []), kid]);
+  };
+  const grouped = new Set();
+  for (const n of cnLive.networks.filter(n => n.internal)) {   // one app on an internal network: the rest are its backends
+    const mem = cs.filter(c => c.networks.includes(n.name)), fr = mem.filter(front);
+    if (fr.length !== 1) continue;
+    grouped.add(n.name);
+    for (const c of mem) if (c !== fr[0] && !front(c)) set(c.name, fr[0].name);
+  }
+  const users = new Map();   // a dependency only one container uses, not published itself (prowlarr -> flaresolverr)
+  for (const c of cs) for (const d of c.depends) users.set(d, [...(users.get(d) || []), c.name]);
+  for (const [d, us] of users) if (us.length === 1 && m.of.has(d) && d !== pxn && !front(m.of.get(d))) set(d, us[0]);
+  let ci = 0;
+  for (const n of [...cnLive.networks].sort((a, b) => a.name.localeCompare(b.name))) {
+    if (grouped.has(n.name) || isDefault(n.name) || pxNets.has(n.name) || n.driver !== 'bridge') continue;
+    const mem = cs.filter(c => c.networks.includes(n.name)); if (mem.length < 2 || mem.length > 8) continue;
+    const solo = mem.filter(c => c.networks.length === 1), hub = (solo.length === 1 ? solo[0] : mem[0]).name;
+    m.side.push({ name: n.name, internal: n.internal, color: NETCOL[ci++ % NETCOL.length], hub, others: mem.map(c => c.name).filter(x => x !== hub) });
+  }
+  return m;
+}
+// only on internal networks: no internet access
+const isolated = name => { const m = netModel(), c = m.of.get(name); return !!c?.networks.length && c.networks.every(n => m.nets.get(n)?.internal); };
+const shieldMark = name => isolated(name) ? `<span class="shd" title="Only on an internal network: no internet access, not reachable from the LAN">${SHIELD}</span>` : '';
+function netLinesHTML(name) {
+  const m = netModel(), c = m.of.get(name); if (!c) return '';
+  const hx = n => '#' + n.toString(16).padStart(6, '0');
+  const par = m.parent.get(name), kids = m.kids.get(name) || [];
+  return (par ? `<br><span style="color:#b48cff">backend of ${esc(par)}</span>` : '')
+    + (kids.length ? `<br><span style="color:#b48cff">backends: ${kids.map(esc).join(', ')}</span>` : '')
+    + m.side.filter(s => s.hub === name || s.others.includes(name)).map(s => `<br><span style="color:${hx(s.color)}">${esc(s.name)}: ${esc((s.hub === name ? s.others : [s.hub]).join(', '))}</span>`).join('')
+    + `<br>networks: ${c.networks.map(n => esc(n) + (m.nets.get(n)?.internal ? ' (internal)' : '')).join(', ')}`;
+}
+function proxyHTML() {
+  const px = pxLive; if (!px) return '';
+  proxyRoutes();
+  const rs = [...px.routes].sort((a, b) => routeOk(a) - routeOk(b)), bad = rs.filter(r => !routeOk(r)).length;
+  const days = d => d == null ? '' : d < 1 ? 'cert < 1 day' : `cert ${Math.floor(d)} d`;
+  const row = r => {
+    const p = r.probe, d = certDays(r), warn = d != null && d < 14;
+    const to = r.container || r.backends.map(b => b.url.replace(/^https?:\/\//, '')).join(', ') || r.service;
+    return `<div><i class="dot ${routeOk(r) ? 'ok' : 'bad'}"></i><em>${p?.code ?? (p ? '—' : '')}</em><b class="nm" title="${esc(r.domains.join(', ') || r.name)}">${r.tls ? `<span class="lock" style="margin:0 3px 0 0">${LOCK}</span>` : ''}${esc(r.domains[0] || r.name)}${r.domains.length > 1 ? ` <i style="color:var(--muted)">+${r.domains.length - 1}</i>` : ''}</b>
+      <em title="${esc(r.backends.map(b => `${b.url} ${b.status}`).join(', '))}">→ ${esc(to)}</em><span>${routeOk(r) ? '' : `<span style="color:#ff8b8e">${esc(routeWhy(r))}</span> · `}${p?.ms != null ? `${p.ms} ms` : ''}${r.tls && d != null ? ` · <span${warn ? ' style="color:#e8b23a"' : ''}>${days(d)}</span>` : ''}</span></div>`;
+  };
+  const certs = rs.filter(r => r.cert?.expires), soon = certs.sort((a, b) => a.cert.expires - b.cert.expires)[0];
+  const issuers = [...new Set(certs.map(r => r.cert.issuer).filter(Boolean))].join(', ');
+  return `<div class="stor"><div class="grp">Reverse proxy · ${esc(px.name)} ${esc(px.version || '')}</div>
+    <div class="dk" style="margin-bottom:6px">${rs.length} apps published${bad ? ` · <span style="color:#ff8b8e">${bad} not answering</span>` : ' · all answering'}${soon ? ` · certificates${issuers ? ` from ${esc(issuers)}` : ''}, next renewal ${esc(soon.domains[0])} in ${Math.floor(certDays(soon))} days` : ''}</div>
+    <div class="gl"><div class="hd"><i></i><em>HTTP</em><b>domain</b><em>container</em><span>response · TLS</span></div>${rs.map(row).join('')}</div></div>`;
+}
 function volumeBarsHTML(st, compact) {
-  return (st?.volumes || []).map(v => `<div class="vol${compact ? ' c' : ''}"><div class="vt"><b>${esc(v.name)}</b><span>${compact ? `${v.percent.toFixed(0)}% · ${tb(v.used)} / ${tb(v.size)}` : `${v.type === 'zfs' ? 'ZFS · ' : ''}${tb(v.used)} / ${tb(v.size)} · ${tb(v.free)} free`}</span></div>
+  const vols = [...(st?.volumes || [])];
+  // pools the hub knows that Glances doesn't list
+  for (const p of bzPools?.pools || []) if (!vols.some(v => v.name.toLowerCase() === p.name.toLowerCase()) && p.size)
+    vols.push({ name: p.name, type: 'zfs', size: p.size, used: p.used, free: p.free, percent: p.percent ?? 0 });
+  return vols.map(v => `<div class="vol${compact ? ' c' : ''}"><div class="vt"><b>${esc(v.name)}${poolBadge(poolOf(v.name), compact)}</b><span>${compact ? `${v.percent.toFixed(0)}% · ${tb(v.used)} / ${tb(v.size)}` : `${v.type === 'zfs' ? 'ZFS · ' : ''}${tb(v.used)} / ${tb(v.size)} · ${tb(v.free)} free${scrubText(poolOf(v.name)?.scrub) ? ` · scrub: ${esc(scrubText(poolOf(v.name).scrub))}` : ''}`}</span></div>
     <div class="vbar"><i class="${fillClass(v.percent)}" style="width:${Math.min(100, v.percent).toFixed(1)}%"></i><em>${v.percent.toFixed(0)}%</em></div></div>`).join('');
 }
 function storageHTML() {
@@ -846,6 +991,8 @@ function storageHTML() {
   const busy = (st.disks || []).filter(d => d.read_bps + d.write_bps >= 8e3);
   const [r, w] = diskTotals(st);
   return `<div class="stor"><div class="grp">Storage</div>${volumeBarsHTML(st)}
+    ${bzSens?.temps?.length ? `<div class="dk">Temperatures: ${bzSens.temps.filter(t => t.name === 'CPU' || t.drive).map(t => `${esc(t.name)} ${t.value.toFixed(0)}°C`).join(' · ')}</div>` : ''}
+    ${bzPools?.arc ? `<div class="dk">RAM: ${gb(srvLive.host.mem_used)} GB used, of which ZFS cache (ARC) ${gb(bzPools.arc)} GB</div>` : ''}
     <div class="dk">Disks: read ${fmtRate(r)} · write ${fmtRate(w)}${busy.length ? ' — busy: ' + busy.map(d => `${esc(d.name)} ↓${fmtRate(d.read_bps)} ↑${fmtRate(d.write_bps)}`).join(', ') : ''}</div></div>`;
 }
 let queueLive = null;   // media_manager download queues, merged
@@ -891,7 +1038,7 @@ function containerListHTML() {
   const act = c => (c.rx_bps || 0) + (c.tx_bps || 0) + c.cpu * 1e5;   // busiest first
   const run = srvLive.containers.filter(up).sort((a, b) => act(b) - act(a)), off = srvLive.containers.filter(c => !up(c));
   const MAX = 14, shown = run.slice(0, MAX);
-  const row = c => `<div><i class="dot ${c.status === 'unhealthy' ? 'bad' : 'ok'}"></i><em>${c.status === 'healthy' ? '♥' : ''}</em><b>${esc(c.name)}</b>
+  const row = c => `<div><i class="dot ${c.status === 'unhealthy' ? 'bad' : 'ok'}"></i><em>${c.status === 'healthy' ? '♥' : ''}</em><b>${esc(c.name)}${lockMark(c.name)}${shieldMark(c.name)}${updMark(c.name)}</b>
     <em>${c.host_net ? 'host net' : `↓${fmtRate(c.rx_bps || 0)} ↑${fmtRate(c.tx_bps || 0)}`}</em>
     <span>${c.cpu.toFixed(1)}% CPU · ${(c.mem / 1048576).toFixed(0)} MB</span></div>`;
   const more = run.length > MAX ? `<div class="offrow"><i class="dot ok"></i><span class="off">+ ${run.length - MAX} more, idle: ${run.slice(MAX).map(c => esc(c.name)).join(', ')}</span></div>` : '';
@@ -982,7 +1129,7 @@ function gwChartsHTML() {
 const popupHTML = n => (n.id === srvId ? srvChartsHTML() + storageHTML() : '')
   + (n.id === upsId ? upsHTML(n.kind === 'ups') : '')
   + (n.id === trId ? downloadsHTML() + torrentHTML() : '')
-  + (n.id === srvId ? containerListHTML() : '')
+  + (n.id === srvId ? proxyHTML() + containerListHTML() : '')
   + (n.id === gwId ? gwChartsHTML() + vpnHTML() + dnsHTML() + deviceListHTML() : '')
   + (n.id !== srvId && n.id !== gwId ? (hvNodeLive[n.id] ? `<div class="stor">${chart('CPU & RAM · last 24 hours', 'p-pve', [{ key: 'pve_cpu', color: C_CPU, label: 'CPU' }, { key: 'pve_mem', color: C_MEM, label: 'RAM' }], { max: 100, fmt: fmtPct })}</div>` : '') + guestListHTML(n) : '');
 function guestListHTML(n) {
@@ -1566,6 +1713,11 @@ function syncLive(st) {
   const gid = st.cfg.server ? nodeFor(st.cfg.server.id) : null;
   if (gid !== srvId) { srvId = gid; autoSig = '#'; }
   trId = trLive ? nodeFor(trLive.source) : null;
+  if (bzPools && nodeFor(bzPools.source) !== srvId) bzPools = null;
+  if (bzSens && nodeFor(bzSens.source) !== srvId) bzSens = null;
+  if (bzCont && nodeFor(bzCont.source) !== srvId) bzCont = null;
+  if (pxLive && nodeFor(pxLive.source) !== srvId) pxLive = null;
+  if (cnLive && nodeFor(cnLive.source) !== srvId) cnLive = null;
   const uid = upsLive ? nodeFor(upsLive.source) : null;
   if (uid !== upsId) { upsId = uid; autoSig = '#'; }
   document.getElementById('lg-tr').hidden = !st.cfg.torrents;
@@ -1793,7 +1945,12 @@ function dockerLabelHTML(c) {
   const net = est ? `<br>host network · ${est.n ? `≈ ↑${fmtRate(est.bps)} estimated from ${est.n} stream${est.n > 1 ? 's' : ''}` : 'no stream playing'}`
     : c.host_net ? ' · host network' : st !== 'off' && ((c.rx_bps || 0) + (c.tx_bps || 0)) >= 1e3 ? `<br>↓${fmtRate(c.rx_bps || 0)} ↑${fmtRate(c.tx_bps || 0)}` : '';
   const what = st === 'off' ? esc(c.status) : `${c.cpu.toFixed(1)}% CPU · ${fmtBytes(c.mem || 0)}${c.status === 'healthy' ? ' · healthy' : st === 'unhealthy' ? ' · unhealthy' : ''}`;
-  return `<b>${esc(c.name)}</b><span class="wd">${what}${net}${c.uptime ? `<br>up ${esc(c.uptime)}` : ''}${c.image ? `<br>${esc(c.image)}` : ''}</span>`;
+  const rs = routesOf(c.name), isPx = c.name === pxName();
+  const px = (isPx ? `<br>reverse proxy · publishes ${proxyRoutes().size} containers` : '')
+    + rs.map(r => `<br><span class="lock" style="margin:0 2px 0 0">${LOCK}</span> ${esc(r.domains[0] || r.name)}${routeOk(r) ? (r.probe?.ms != null ? ` · ${r.probe.ms} ms` : '') : ` · <span style="color:#ff8b8e">${esc(routeWhy(r))}</span>`}`).join('');
+  const nw = netLinesHTML(c.name);
+  if (isPx) return `<b>${esc(pxLive.name)}<i class="pxs">reverse proxy · ${proxyRoutes().size} apps</i>${updMark(c.name)}</b><span class="wd">${what}${net}${px}${nw}${updOf(c.name) ? '<br>image update available' : ''}${c.uptime ? `<br>up ${esc(c.uptime)}` : ''}</span>`;
+  return `<b>${esc(c.name)}${lockMark(c.name)}${shieldMark(c.name)}${updMark(c.name)}</b><span class="wd">${what}${net}${px}${nw}${updOf(c.name) ? '<br>image update available' : ''}${c.uptime ? `<br>up ${esc(c.uptime)}` : ''}${c.image ? `<br>${esc(c.image)}` : ''}</span>`;
 }
 function clearDocker() {
   if (!docker) return;
@@ -1808,7 +1965,7 @@ function clearDocker() {
 }
 // concentric arcs around the NAS, on the side where they hide the least (other devices, the NAS label, panels)
 // whale positions on arcs around the NAS; spots where free(p) is false (on a device or a cable) are skipped
-function dockerSlots(center, baseAngle, n, free = () => true) {
+function dockerSlots(center, baseAngle, n, free = () => true, place = null) {
   const pts = []; let ring = 0;
   while (pts.length < n) {
     const r = 4.4 + ring * 2.15, span = 2.6, cap = Math.floor(r * span / 1.9) + 1, cnt = Math.min(n - pts.length, cap);
@@ -1817,7 +1974,7 @@ function dockerSlots(center, baseAngle, n, free = () => true) {
     for (let i = 0, got = 0; got < cnt && i < 4 * cap; i++) {
       const k = i % 2 ? (i + 1) / 2 : -i / 2, a = baseAngle + (k + (cnt % 2 ? 0 : .5)) * step;
       const p = new THREE.Vector3(center.x + Math.cos(a) * r, 0, center.z + Math.sin(a) * r);
-      if (ring > 12 || free(p)) { pts.push({ p, ring }); got++; }
+      if (ring > 12 || free(p)) { pts.push({ p, ring }); place?.(pts.length - 1, p, ring); got++; }
     }
     ring++;
   }
@@ -1850,7 +2007,12 @@ const segDist = (p, a, b) => {   // distance on the floor from p to the segment 
 };
 function buildDocker() {
   clearDocker();
-  const nas = nodes[srvId], cs = [...srvLive.containers].sort((a, b) => a.name.localeCompare(b.name)), n = cs.length;
+  const pxn = pxName(), pxr = pxLive ? proxyRoutes() : new Map(), tier = c => c.name === pxn ? 0 : pxr.has(c.name) ? 1 : 2;
+  const nas = nodes[srvId], cs = [...srvLive.containers].sort((a, b) => tier(a) - tier(b) || a.name.localeCompare(b.name));
+  // an app's private backends go behind it (outwards), smaller; the other containers fill the arcs
+  const nm = netModel(), present = new Set(cs.map(c => c.name)), byName = new Map(cs.map(c => [c.name, c]));
+  const kidsOf = name => (nm.kids.get(name) || []).filter(k => present.has(k));
+  const prim = cs.filter(c => !present.has(nm.parent.get(c.name))), n = prim.length;
   const others = Object.entries(nodes).filter(([id, g]) => id !== srvId && !g.userData.guest).map(([, g]) => g.position)
     .concat([...wifiDevs.values()].map(w => w.g.position), [...vpnDevs.values()].map(v => v.g.position));
   if (storageGrp) others.push(storageGrp.position);
@@ -1877,9 +2039,22 @@ function buildDocker() {
   const hide = [];   // the NAS itself and its label: whales there would be covered
   const nl = nas.userData.labelEl?.getBoundingClientRect(); if (nl?.width) hide.push({ x0: nl.left - 16, x1: nl.right + 16, y0: nl.top - 16, y1: nl.bottom + 16 });
   const nr = projRect(nas); if (nr) hide.push({ x0: nr.x0 - 16, x1: nr.x1 + 16, y0: nr.y0 - 16, y1: nr.y1 + 16 });
+  const layout = a => {
+    const taken = [], sat = new Map();
+    const freeX = p => free(p) && !taken.some(q => Math.hypot(p.x - q.x, p.z - q.z) < 1.35);
+    const main = dockerSlots(nas.position, a, n, freeX, (i, p, ring) => {
+      const ks = kidsOf(prim[i].name); if (!ks.length) return;
+      const out = p.clone().sub(nas.position).setY(0).normalize(), tan = new THREE.Vector3(-out.z, 0, out.x);
+      sat.set(prim[i].name, ks.map((_, j) => {
+        const q = p.clone().addScaledVector(out, 1.2).addScaledVector(tan, (j - (ks.length - 1) / 2) * .85);
+        taken.push(q); return { p: q, ring: ring + .5 };
+      }));
+    });
+    return { main, sat, all: [...main, ...[...sat.values()].flat()] };
+  };
   let best = 0, bestCost = Infinity;
   for (let k = 0; k < 36; k++) {
-    const a = k / 36 * Math.PI * 2, pts = dockerSlots(nas.position, a, n, free);
+    const a = k / 36 * Math.PI * 2, pts = layout(a).all;
     let cost = 0;
     for (const { p } of pts) {
       const d = Math.min(12, ...others.map(o => Math.hypot(p.x - o.x, p.z - o.z)));
@@ -1896,23 +2071,58 @@ function buildDocker() {
     if (cost < bestCost) { bestCost = cost; best = a; }
   }
   const grp = new THREE.Group(); dockerGroup.add(grp);
-  const slots = dockerSlots(nas.position, best, n, free), cubes = new Map(), from = portOf(srvId);
-  cs.forEach((c, i) => {
-    const m = whaleModel(); m.g.position.copy(slots[i].p); m.g.userData.dockName = c.name; m.g.scale.setScalar(.001);
-    const lab = label('', 'wifi-label dk', m.g.userData.labelY); m.g.add(lab);
+  const L = layout(best), slots = L.all, cubes = new Map(), from = portOf(srvId), bkLines = new Map();
+  const tube = (a, b, lift, r, color, op) => new THREE.Mesh(new THREE.TubeGeometry(arc(a, b, lift), 32, r, 6, false),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: op, depthWrite: false }));
+  const addWhale = (c, slot, i, par) => {
+    const m = whaleModel(); m.g.position.copy(slot.p); m.g.userData.dockName = c.name; m.g.scale.setScalar(.001);
+    const lab = label('', 'wifi-label dk' + (par ? ' bk' : ''), m.g.userData.labelY); m.g.add(lab);
     grp.add(m.g);
-    const to = slots[i].p.clone().setY(WHALE_Y);
-    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(arc(from, to, 1.3).getPoints(32)),
-      new THREE.LineDashedMaterial({ color: DK.up, dashSize: .22, gapSize: .2, transparent: true, opacity: .45 }));
-    line.computeLineDistances(); grp.add(line);
-    cubes.set(c.name, { ...m, el: lab.element, line, to, delay: slots[i].ring * 110 + (i % 7) * 25, phase: i * 1.7 });
-  });
+    const to = slot.p.clone().setY(WHALE_Y), d = { ...m, el: lab.element, to, delay: slot.ring * 110 + (i % 7) * 25, phase: i * 1.7 };
+    if (par) {   // a backend: small, on a violet cable to its app (its traffic goes there, not to the NAS)
+      d.big = .62; d.via = par;
+      const t = tube(par.to.clone().setY(WHALE_Y + .15), to.clone().setY(WHALE_Y + .1), .45, .032, C_BK, .85);
+      grp.add(t); bkLines.set(c.name, t);
+    } else {
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(arc(from, to, 1.3).getPoints(32)),
+        new THREE.LineDashedMaterial({ color: DK.up, dashSize: .22, gapSize: .2, transparent: true, opacity: .45 }));
+      line.computeLineDistances(); grp.add(line);
+    }
+    cubes.set(c.name, d);
+  };
+  prim.forEach((c, i) => addWhale(c, L.main[i], i));
+  let si = prim.length;
+  for (const [pn, ss] of L.sat) kidsOf(pn).forEach((k, j) => addWhale(byName.get(k), ss[j], si++, cubes.get(pn)));
+  // small shared networks: thin cables in the network's colour
+  const sideLines = [];
+  for (const sd of nm.side) {
+    const h = cubes.get(sd.hub); if (!h) continue;
+    for (const o of sd.others) {
+      const d = cubes.get(o); if (!d) continue;
+      const t = tube(h.to.clone().setY(WHALE_Y + .3), d.to.clone().setY(WHALE_Y + .3), .8, .016, sd.color, .6);
+      grp.add(t); sideLines.push(t);
+    }
+  }
   // summary pill past the outer arc
-  const outer = 4.4 + (slots[n - 1]?.ring || 0) * 2.15 + 1.9;
+  const outer = 4.4 + Math.max(0, ...slots.map(s => s.ring)) * 2.15 + 1.9;
   const pill = new CSS2DObject(Object.assign(document.createElement('div'), { className: 'docker-pill' }));
   pill.position.set(nas.position.x + Math.cos(best) * outer, .5, nas.position.z + Math.sin(best) * outer); pill.center.set(.5, .5); grp.add(pill);
   grp.updateMatrixWorld(true);
-  docker = { grp, cubes, pill, born: performance.now(), anim: true };
+  // reverse proxy: a cable from its whale to each container it publishes
+  const pxLines = new Map(), pxc = cubes.get(pxName());
+  if (pxc) {
+    pxc.big = 1.5;   // the entry point: bigger, with a gold halo, its tag always shown
+    const halo = new THREE.Mesh(new THREE.RingGeometry(.58, .74, 40), new THREE.MeshBasicMaterial({ color: C_PX, transparent: true, opacity: .8, side: THREE.DoubleSide, depthWrite: false }));
+    halo.rotation.x = -Math.PI / 2; halo.position.y = .03; pxc.g.add(halo); pxc.halo = halo.material;
+    pxc.el.classList.add('px');
+    for (const [name] of proxyRoutes()) {
+      const d = cubes.get(name); if (!d || d === pxc) continue;
+      const tube = new THREE.Mesh(new THREE.TubeGeometry(arc(pxc.to.clone().setY(WHALE_Y + .35), d.to.clone().setY(WHALE_Y + .25), 1.1), 40, .03, 6, false),
+        new THREE.MeshBasicMaterial({ color: C_PX, transparent: true, opacity: .8, depthWrite: false }));
+      grp.add(tube); pxLines.set(name, tube);
+    }
+  }
+  docker = { grp, cubes, pill, born: performance.now(), anim: true, pxLines, bkLines, sideLines };
   orientDocker();
 }
 // whales are drawn side-on: turn them toward the camera
@@ -1930,7 +2140,8 @@ function updateDocker() {
   for (const [name, d] of docker.cubes) {
     const c = byName.get(name); if (!c) continue;
     const st = dockState(c); cnt[st]++;
-    d.bodyMat.color.setHex(DK[st]); d.bodyMat.opacity = d.crateMat.opacity = st === 'off' ? .45 : 1;
+    d.bodyMat.color.setHex(st !== 'up' ? DK[st] : d.big > 1 ? 0xe8a92c : d.via ? 0x7d6bea : DK.up);   // proxy gold, backends violet, while they run
+    d.bodyMat.opacity = d.crateMat.opacity = st === 'off' ? .45 : 1;
     const load = st === 'off' ? 0 : Math.min(1, Math.sqrt(c.cpu / 40));   // containers on its back glow with CPU
     d.crateMat.color.copy(DK_CRATE_IDLE).lerp(DK_CRATE_HOT, load); d.crateMat.emissive.copy(d.crateMat.color); d.crateMat.emissiveIntensity = .2 + load * .6;
     d.ringMat.color.setHex(st === 'unhealthy' ? 0xef5b5b : st === 'starting' ? 0xe8b23a : st === 'off' ? 0x555c66 : 0x3fcf8e);
@@ -1941,19 +2152,24 @@ function updateDocker() {
     d.el.classList.toggle('active', busy || st === 'unhealthy');
     d.el.classList.toggle('bad', st === 'unhealthy'); d.el.classList.toggle('off', st === 'off');
     d.prio = st === 'unhealthy' ? -1 : rank < 0 ? 999 : rank;
+    if (pxLive && name === pxName()) { d.el.classList.add('active'); d.prio = -2; }   // the entry point keeps its tag
+    const pl = docker.pxLines?.get(name);
+    if (pl) { const ok = routesOf(name).every(routeOk); pl.material.color.setHex(ok ? C_PX : 0xef5b5b); pl.material.opacity = ok ? .8 : 1; }
+    const bl = docker.bkLines?.get(name);
+    if (bl) { const ok = st === 'up' || st === 'starting'; bl.material.color.setHex(ok ? C_BK : 0xef5b5b); bl.material.opacity = ok ? .85 : 1; }
     // traffic particles along the dashed line to the NAS
     const mbps = (r + t) / 1e6, out = t >= r, key = '#dk' + name;
     let f = gflows.get(key);
     if (f && (mbps < .02 || f.out !== out)) { removeFlow(f); gflows.delete(key); f = null; }
     if (mbps < .02) continue;
     if (!f) {
-      const a = d.to, b = portOf(srvId);
-      f = makeFlow(new THREE.CurvePath(), 0x5fb8ff); f.path.add(out ? arc(a, b, 1.3) : arc(b, a, 1.3)); f.len = f.path.getLength(); f.out = out; gflows.set(key, f);
+      const a = d.to, b = d.via ? d.via.to : portOf(srvId), lift = d.via ? .45 : 1.3;
+      f = makeFlow(new THREE.CurvePath(), 0x5fb8ff); f.path.add(out ? arc(a, b, lift) : arc(b, a, lift)); f.len = f.path.getLength(); f.out = out; gflows.set(key, f);
     }
     // same scale as the stream particles, so equal traffic looks the same everywhere
     setFlowRate(f, mbps);
   }
-  const html = `Docker · ${cnt.up + cnt.unhealthy + cnt.starting} running${cnt.unhealthy ? ` · <span class="bad">${cnt.unhealthy} unhealthy</span>` : ''}${cnt.off ? ` · ${cnt.off} stopped` : ''} <i>· glow = CPU</i>`;
+  const html = `Docker · ${cnt.up + cnt.unhealthy + cnt.starting} running${cnt.unhealthy ? ` · <span class="bad">${cnt.unhealthy} unhealthy</span>` : ''}${cnt.off ? ` · ${cnt.off} stopped` : ''}${pxLive && pxName() ? ` · <span style="color:#ffc23d">${esc(pxLive.name)} → ${proxyRoutes().size} apps</span>` : ''}${(k => k ? ` · <span style="color:#b48cff">${k} backends behind ${netModel().kids.size} apps</span>` : '')(docker.bkLines.size)} <i>· glow = CPU</i>`;
   if (docker.pill.element.innerHTML !== html) docker.pill.element.innerHTML = html;
   scheduleZoneLabels();
 }
@@ -1963,10 +2179,11 @@ function animateDocker(t) {
   for (const d of docker.cubes.values()) {
     if (docker.anim) {
       const p = Math.min(1, Math.max(0, (now - docker.born - d.delay) / 380)), x = p - 1;
-      d.g.scale.setScalar(Math.max(.001, p >= 1 ? 1 : 1 + c3 * x * x * x + c1 * x * x));
+      d.g.scale.setScalar(Math.max(.001, (p >= 1 ? 1 : 1 + c3 * x * x * x + c1 * x * x) * (d.big || 1)));
       if (p < 1) busy = true;
     }
     d.inner.position.y = WHALE_Y + Math.sin(t * 1.3 + d.phase) * .045;
+    if (d.halo) d.halo.opacity = .55 + .35 * Math.sin(t * 2.2);
   }
   docker.anim = busy;
 }
@@ -1994,7 +2211,8 @@ function syncDocker() {
     }
     return;
   }
-  const sig = srvId + '|' + srvLive.containers.map(c => c.name).sort().join(',');
+  const sig = srvId + '|' + srvLive.containers.map(c => c.name).sort().join(',') + '|' + pxName() + ':' + [...(pxLive ? proxyRoutes().keys() : [])].sort().join(',')
+    + '|' + (m => [...m.kids].map(([k, v]) => k + ':' + v.join('+')).sort().join(',') + '|' + m.side.map(x => x.name + ':' + x.hub + '>' + x.others.join('+')).join(','))(netModel());
   if (!docker || docker.sig !== sig) {
     const first = !docker;
     if (first) { dockerCamBack = { pos: camera.position.clone(), target: controls.target.clone(), zoom: camera.zoom }; dockerMoved = false; }
@@ -2184,9 +2402,12 @@ function renderStatusCards(st) {
     const title = (srvId && findNode(srvId)?.name) || 'NAS';
     nc.innerHTML = gl ? `<h2><span class="dot ${n('bad') ? 'bad' : 'ok'}"></span>${esc(title)}<small>${n('bad') + n('off') ? '' : '<span style="color:var(--ok,#3fcf8e)">✓ all running</span> · '}${esc(H.hostname)}</small></h2>
       <div class="hs" style="margin-bottom:2px">CPU ${H.cpu.toFixed(0)}% · RAM ${gb(H.mem_used)}/${gb(H.mem_total)} GB${H.temp != null ? ` · ${H.temp.toFixed(0)}°C` : ''}</div>
+      ${bzPools?.arc || nvmeTemps().length ? `<div class="hs" style="margin-bottom:2px;color:var(--muted)">${[bzPools?.arc && `ZFS cache ${gb(bzPools.arc)} GB of the RAM`, nvmeText().slice(3)].filter(Boolean).join(' · ')}</div>` : ''}
       ${spark('nas', [{ key: 'nas_cpu', color: C_CPU, label: 'CPU' }, { key: 'nas_mem', color: C_MEM, label: 'RAM' }], { h: 18, max: 100, fmt: fmtPct })}
       <div class="stats"><div><b>${n('ok') + n('bad')}</b><span>Running</span></div><div><b>${cs.filter(c => c.status === 'healthy').length}</b><span>Healthy</span></div>
         <div><b class="${n('bad') ? 'bad' : ''}">${n('bad')}</b><span>Unhealthy</span></div><div><b>${n('off')}</b><span>Stopped</span></div></div>
+      ${bzCont?.containers?.some(c => c.update) ? `<div class="hs" style="margin-top:4px" title="${esc(bzCont.containers.filter(c => c.update).map(c => c.name).join(', '))}"><span class="upd" style="margin:0">⬆</span> ${bzCont.containers.filter(c => c.update).length} image updates available</div>` : ''}
+      ${pxLive ? (b => `<div class="hs" style="margin-top:4px" title="${esc(pxLive.routes.map(r => r.domains[0] || r.name).join(', '))}"><span class="lock" style="margin:0 3px 0 0">${LOCK}</span>${esc(pxLive.name)} · ${pxLive.routes.length} apps${b.length ? ` · <span style="color:#ff8b8e">${b.length} not answering</span>` : ' · <span style="color:var(--muted)">all answering</span>'}</div>`)(pxLive.routes.filter(r => !routeOk(r))) : ''}
       ${gl.storage?.volumes?.length ? `<div class="grp">Storage</div>${volumeBarsHTML(gl.storage, true)}` : ''}
       ${upsLive?.ups?.length && upsId && (upsId === srvId || topo.links.some(l => (l.a === upsId && l.b === srvId) || (l.b === upsId && l.a === srvId))) ? `<div class="grp">UPS</div>${upsLive.ups.map(u => `<div class="hs one-l"><span class="upsl"${u.on_battery ? ' style="color:#ff8b8e"' : ''}>${u.on_battery ? '⚡ ' : ''}${esc(u.state)}${u.charge != null ? ` · ${u.charge.toFixed(0)}%` : ''}</span> <span style="color:var(--muted)">${u.power_w != null ? `· ${u.power_estimated ? '≈' : ''}${u.power_w.toFixed(0)} W ` : ''}${u.runtime ? `· ${etaText(u.runtime)} of battery` : ''}</span></div>`).join('')}` : ''}
       ${trLive || gl.tunnel ? `<div class="grp">Internet traffic</div>` : ''}
@@ -2270,6 +2491,8 @@ function ingest(r) {
   vpnLive = first('vpn');
   trLive = first('torrents');
   upsLive = first('power');
+  // server extras: only shown on the server node, so only kept when their source is drawn there (checked in syncLive)
+  bzPools = first('pools'); bzSens = first('sensors'); bzCont = first('container_info'); pxLive = first('proxy'); cnLive = first('container_net');
   const mm = up('media_manager'); queueLive = mm.length ? mm.flatMap(e => e.queue) : null;
   hvLive = first('hypervisor');
   // the server: host metrics, with storage / containers / tunnel preferably from the same source
@@ -2293,7 +2516,7 @@ function ingest(r) {
            streams: (R.media_server || []).flatMap(e => e.streams || []),
            media: r.media && (r.media.recent.length || r.media.upcoming.length) ? r.media : null,
            cfg: { gateway: cfg('gateway'), lan: cfg('lan_devices'), server: cfg('host'), hypervisor: cfg('hypervisor'),
-                  torrents: cfg('torrents'), queue: cfg('media_manager'), power: cfg('power') } };
+                  torrents: cfg('torrents'), queue: cfg('media_manager'), power: cfg('power'), proxy: cfg('proxy') } };
 }
 // the node a source is drawn on (alerts name their source), if it has a details panel
 function nodeOfSource(sid) {

@@ -5,7 +5,9 @@ A live 3D map of a home network in the browser. Your devices sit on an isometric
 - what Jellyfin and Plex are streaming, and to which device (LAN, internet or VPN);
 - internet and Ethernet-port traffic, Wi-Fi devices with their signal, and VPN clients (Freebox; UniFi, untested);
 - Proxmox VMs and LXC containers, with CPU, RAM and traffic;
-- NAS CPU, RAM, temperature, network card, disks and Docker containers (Glances);
+- NAS CPU, RAM, temperature, network card, disks and Docker containers (Glances), plus ZFS pool health, the ZFS cache, NVMe temperatures and container image updates (Beszel);
+- the apps published by a Traefik reverse proxy: the domain in front of each container, whether it answers through the proxy, and when its TLS certificate expires;
+- each app's private backends (database, cache) grouped behind it, and which containers share which Docker network, read through a read-only Docker socket proxy;
 - torrents (Transmission), the Sonarr / Radarr download queue, and DNS stats (AdGuard Home);
 - the UPS: on mains or on battery, charge, runtime and power draw (NUT);
 - alerts and 24 h history charts.
@@ -164,6 +166,9 @@ setting, a missing required setting or an unset `${VAR}` is skipped and explaine
 | `glances` | `url` (e.g. `http://nas:61208`), `iface` (auto if empty), `tunnel_container` | Glances in web-server mode (REST API v4) on the NAS / Docker host: see [Glances](#glances) for a compose file. |
 | `freebox` | `host`, `api_domain`, `ca`, `app_id`, `app_token` | See below. |
 | `unifi` | `url`, `username`, `password`, `fingerprint`, `site`, `ports_of` | **Untested on real hardware** (written against the controller API, tested with a mock). Use a local "View only" admin. Get the fingerprint with `openssl s_client -connect <console>:443 </dev/null 2>/dev/null \| openssl x509 -noout -fingerprint -sha256`. |
+| `beszel` | `url`, `username`, `password`, `system` | Adds to Glances: see [Beszel](#beszel). |
+| `traefik` | `url`, `username`, `password`, `container`, `probe`, `probe_host`, `cert_warn_days` | The containers behind a Traefik reverse proxy: see [Traefik](#traefik). |
+| `docker` | `url` | Docker networks and compose dependencies, through a read-only socket proxy: see [Docker networks](#docker-networks). |
 | `transmission` | `url` (`…/transmission/rpc`), `user`, `password` | |
 | `sonarr`, `radarr` | `url`, `api_key` | Download queue and the upcoming calendar. |
 | `adguard` | `url`, `user`, `password` | Read-only API. One block per instance. |
@@ -221,6 +226,98 @@ url = "http://<nas-ip>:61208"
 
 The API has no password, so keep port 61208 on your LAN. In the editor, tick **Glances** under **Data from** on
 the device it runs on (it is also matched automatically when that device's details contain the NAS IP).
+
+### Beszel
+
+If the server is also monitored by a [Beszel](https://beszel.dev) hub, homelab live adds what Glances doesn't give:
+
+- **ZFS pool health** next to each pool in the storage bars (✓ when ONLINE), the scrub status when Beszel has it,
+  and a critical alert as soon as a pool leaves ONLINE (DEGRADED, FAULTED…);
+- the **ZFS cache (ARC)**: how much of the RAM in use is ZFS cache;
+- **NVMe temperatures** next to the CPU one;
+- a **⬆ mark on containers with an image update**, and the count on the server card.
+
+Beszel stores a sample every minute, so it is read every 30 s; the live 5 s data still comes from Glances.
+
+1. In the hub's admin panel (`http://<hub>:8090/_/`), add a record to **users** with the **readonly** role.
+2. Share the server with it: in **systems**, add that user to the server's `users` field.
+3. Put the login in the env file (`BESZEL_USER=…`, `BESZEL_PASS=…`) and add:
+
+```toml
+[[integration]]
+type = "beszel"
+url = "http://<hub-ip>:8090"
+username = "${BESZEL_USER}"
+password = "${BESZEL_PASS}"
+# system = "NAS"      # needed only when several systems are shared with the account
+```
+
+The data goes on the server (matched by the system's IP, otherwise the device showing Glances).
+
+### Traefik
+
+If the server's containers are published by a [Traefik](https://traefik.io) reverse proxy (domain names, TLS),
+homelab live shows which container is behind each domain:
+
+- in the **Docker view**, the Traefik container is drawn bigger and in gold, in the middle of the containers it
+  publishes, with a gold cable to each of them (red when that app does not answer); those containers get a lock mark;
+- a **Reverse proxy** section in the server's details: each domain, the container behind it, the HTTP status and
+  response time, and the days left on its certificate;
+- **alerts** when an app answers 502/503/504 or not at all through the proxy, when a router has a configuration
+  error, or when a certificate is invalid or expires in less than 14 days.
+
+Containers are matched by name (router `radarr` or service `radarr-compose` → container `radarr`; `transmission` →
+`transmission-openvpn`). Every minute, each domain is requested once through Traefik itself (on its IP, with the
+domain as the TLS name), which also reads the certificate actually served; set `probe = false` to only read the API.
+
+Turn the API on (read-only): `--api.insecure=true` publishes it on port 8080 of the Traefik container; or route
+`api@internal` behind basic auth and set `username` / `password` (`${TRAEFIK_PASS}` in the env file).
+
+```toml
+[[integration]]
+type = "traefik"
+url = "http://<traefik-ip>:8080"
+# container = "traefik"   # its container name, if different
+```
+
+### Docker networks
+
+With a read-only [Docker socket proxy](https://github.com/Tecnativa/docker-socket-proxy) on the server, the Docker
+view groups each app with its private backends:
+
+- a container that shares an **internal** network (`internal: true`, no internet) with a single published app, or
+  a compose `depends_on` target used by one container only, is drawn as a small violet whale behind that app, on a
+  violet cable (red when it is stopped); hovering shows "backend of …" and the container's networks;
+- containers only on internal networks get a shield mark (no internet access, not reachable from the LAN);
+- small shared networks (a mail relay, a notification service) are drawn as thin cables in their own colour, from
+  the container that is only on that network to each container using it;
+- an **alert** names the app when one of its dependencies is stopped.
+
+Only the two list endpoints are read (`/containers/json`, `/networks`). Never point it at the Docker socket itself,
+and allow nothing else on the proxy: a container's "inspect" returns its environment variables (passwords).
+
+```yaml
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy
+    environment:
+      CONTAINERS: 1
+      NETWORKS: 1
+      POST: 0                 # read-only
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    tmpfs:
+      - /run
+      - /tmp
+    read_only: true
+    ports:
+      - "2375:2375"           # restrict it to the homelab live host with a firewall rule
+```
+
+```toml
+[[integration]]
+type = "docker"
+url = "http://<server-ip>:2375"
+```
 
 ### UPS (NUT)
 
