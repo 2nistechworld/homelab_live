@@ -67,6 +67,14 @@
   .mbar i.up { background: #00c9a0; top: auto; height: 50%; } .mbar i.dn { height: 50%; }
   .sc .ok-all { color: var(--muted); font-size: 11px; margin-top: 2px; } .sc .ok-all b { color: var(--ok); font-weight: 600; }
   .sc .more-txt { color: var(--muted); font-size: 10.5px; margin-top: 3px; white-space: normal; }
+  #linux-cards { display: contents; }
+  #linux-cards .hud { position: static; }
+  #linux-cards .hs { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; margin-top: 8px; }
+  #linux-cards .hs span { color: var(--muted); }
+  .resource-bars { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
+  .resource-bars .vt span { white-space: nowrap; }
+  .resource-bars .vbar { height: 5px; }
+  .resource-bars .memory { background: #5895ee; }
   .vol.c { margin: 3px 0 4px; } .vol.c .vbar { height: 5px; margin-top: 2px; }
   .spk { margin: 4px 0 2px; position: relative; }
   .spk svg { display: block; width: 100%; overflow: visible; cursor: crosshair; }
@@ -189,6 +197,9 @@
   .wifi-label.dk.pin b { opacity: 1; } .wifi-label.dk.pin .wd { display: block; }
   .wifi-label.dk.bad b { opacity: 1; color: #ff8b8e; }
   .wifi-label.dk.off b { color: var(--muted); }
+  .metric-details { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 7px 14px; margin: 10px 0; font-size: 12px; }
+  .metric-details dt { color: var(--muted); }
+  .metric-details dd { margin: 0; overflow-wrap: anywhere; }
   .docker-pill { pointer-events: none; background: rgba(17, 21, 28, .88); border: 1px solid rgba(36,150,237,.6); color: #9fd3ff; border-radius: 999px;
     padding: 3px 10px; font-size: 11px; font-weight: 600; white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,.45); }
   .docker-pill .bad { color: #ff8b8e; } .docker-pill i { font-style: normal; color: var(--muted); font-weight: 400; }
@@ -330,6 +341,7 @@
   </div>
   <div id="net"></div>
 </div>
+<div id="linux-cards"></div>
 <div class="hud sc" id="card-pve" hidden role="button" tabindex="0" title="Show details"></div>
 <div class="hud sc" id="card-nas" hidden role="button" tabindex="0" title="Show details"></div>
 </div>
@@ -846,6 +858,12 @@ function nodeLabelHTML(n) {
   if (upsLive && upsId === n.id && !(n.id === srvId && srvLive)) live += upsLabelHTML(n.kind === 'ups') + (n.kind === 'ups' ? upsLive.ups.slice(0, 1).map(u => `<span class="live ups more">${[!u.on_battery && u.runtime && `${etaText(u.runtime)} of battery`, u.load != null && `load ${u.load.toFixed(0)}%`, u.on_battery && u.power_w != null && `${u.power_estimated ? '≈' : ''}${u.power_w.toFixed(0)} W`].filter(Boolean).join(' · ')}</span>`).join('') : '') + (live.includes('class="tip') ? '' : `<span class="tip more">${openList === n.id ? 'click to hide' : 'click for the UPS'}</span>`);
   if (allNodes().some(k => k.host === n.id)) live += `<span class="tip more">${openList === n.id ? 'click to hide' : 'click for containers & VMs'}</span>`;
   // guests inside a host: just a small name tag; their details are listed under the host's label
+  const linux = lastState?.linuxTraffic[n.id];
+  if (linux) {
+    const parts = (sub || '').split(' · ').filter(part => part && !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(part));
+    sub = [...parts, linux.ipv4].filter(Boolean).join(' · ');
+    live += `<span class="live">${linuxRateText(linux)}</span>`;
+  }
   if (hostOf(n)) return g && g.status !== 'running' ? '' : `<b>${esc(n.name)}</b>`;   // stopped guests: no floating tag
   return `<b>${esc(n.name)}</b><span>${esc(sub)}</span>${live}`;
 }
@@ -1168,7 +1186,7 @@ function buildTopology() {
     }
     const lab = label(nodeLabelHTML(n), hostOf(n) ? 'node-label guest' : 'node-label', g.userData.labelY);
     g.add(lab); g.userData.labelEl = lab.element; g.userData.nodeId = n.id;
-    g.userData.hasPopup = !!guests[n.id] || n.id === srvId || n.id === gwId || (n.id === trId && !!trLive) || (n.id === upsId && !!upsLive);   // click opens the details panel
+    g.userData.hasPopup = !!lastState?.linuxTraffic[n.id] || !!guests[n.id] || n.id === srvId || n.id === gwId || (n.id === trId && !!trLive) || (n.id === upsId && !!upsLive);   // click opens the details panel
     nodes[n.id] = g; topoGroup.add(g);
   }
   topo.links.forEach((l, i) => {
@@ -1747,7 +1765,7 @@ function syncLive(st) {
     }
   }
   autoNodes = auto;
-  const sig = auto.map(a => a.id + '@' + a.host).join();
+  const sig = JSON.stringify([auto.map(a => [a.id, a.host]), Object.keys(st.linuxTraffic)]);
   if (sig !== autoSig) { autoSig = sig; rebuild(); } else updateLive();
 }
 
@@ -2276,6 +2294,9 @@ function updateLive() {
   rateFlow('#wan', gwId, topo.internet, wan?.tx_bps, wan?.rx_bps);
   // Proxmox host network card (node RRD, 1-minute average) on its cable to the switch
   for (const n of topo.nodes) if (n.kind === 'hypervisor' && !hostOf(n)) rateFlow('#pve:' + n.id, n.id, null, hvNodeLive[n.id]?.tx_bps, hvNodeLive[n.id]?.rx_bps);
+  for (const [id, metrics] of Object.entries(lastState?.linuxTraffic || {})) {
+    rateFlow('#linux:' + id, id, topo.gateway, metrics.tx_bps, metrics.rx_bps);
+  }
   syncPorts();
   syncStorage();
   syncTorrent();
@@ -2357,6 +2378,10 @@ function tunnelLine(t, cls = '') {
 }
 const C_DOWN = '#3d95f0', C_UP = '#00c9a0', C_TR = '#b46cf0', C_CPU = '#00c9a0', C_MEM = '#8b97a8';
 
+function linuxRateText(metrics) {
+  if (!metrics.interface) return 'Waiting for traffic samples';
+  return metrics.rx_bps == null ? 'Measuring traffic…' : `↓${fmtRate(metrics.rx_bps)} ↑${fmtRate(metrics.tx_bps)}`;
+}
 function renderNet(st) {
   const el = document.getElementById('net');
   if (!gwLive) { el.innerHTML = ''; return; }
@@ -2369,8 +2394,48 @@ function renderNet(st) {
     ${(vpnLive?.servers || []).some(x => x.state === 'started') ? `<div class="nl"><b>VPN</b><div class="one">${vpnLive.servers.filter(x => x.state === 'started').map(x => esc(x.name === 'wireguard' ? 'WireGuard' : x.name)).join(', ')} · ${vpnLive.conns.length ? `<span style="color:#ffd166">${vpnLive.conns.map(c => esc(c.user)).join(', ')}</span>` : 'nobody connected'}</div></div>` : ''}
     ${dnsLive ? `<div class="nl"><b>DNS</b><div class="one">${kfmt(dnsLive.queries)}/24 h · <span style="color:#ff8b8e">${(dnsLive.blocked / Math.max(1, dnsLive.queries) * 100).toFixed(1)}% blocked</span>${dnsLive.instances.some(i => !i.up || !i.protection) ? ' · <span style="color:#e8b23a">check DNS</span>' : ''}</div></div>` : ''}`;
 }
+function renderLinuxCards(st) {
+  const root = $('linux-cards');
+  const entries = Object.entries(st.linuxTraffic).filter(([id]) => findNode(id));
+  const signature = JSON.stringify(entries.map(([id]) => id));
+  if (root.dataset.signature !== signature) {
+    root.replaceChildren(...entries.map(([id]) => {
+      const card = document.createElement('div');
+      card.className = 'hud sc';
+      card.setAttribute('role', 'button');
+      card.tabIndex = 0;
+      card.title = 'Show details';
+      const open = () => setOpenList(openList === id ? null : id);
+      card.onclick = open;
+      card.onkeydown = event => {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); }
+      };
+      return card;
+    }));
+    root.dataset.signature = signature;
+  }
+  entries.forEach(([id, metrics], index) => {
+    const node = findNode(id);
+    const age = metrics.received_at ? Math.max(0, Math.floor(st.ts - metrics.received_at)) : null;
+    const cpu = metrics.cpu_percent;
+    const ram = metrics.ram_total ? metrics.ram_used / metrics.ram_total * 100 : null;
+    const meter = (name, percent, value, cls = '') => percent == null ? '' : `<div>
+      <div class="vt"><b>${name}</b><span>${value}</span></div>
+      <div class="vbar"><i class="${cls}" style="width:${Math.min(100, Math.max(0, percent)).toFixed(1)}%"></i></div></div>`;
+    const html = `<h2><span class="dot ${metrics.interface ? 'ok' : ''}"></span>${esc(node.name)}
+      <small>${age == null ? 'No recent sample' : `Updated ${age}s ago`}</small></h2>
+      <div class="hs"><b>${linuxRateText(metrics)}</b>${metrics.wifi_signal != null ? `<span>Wi-Fi ${metrics.wifi_signal} dBm</span>` : ''}</div>
+      ${cpu != null || ram != null ? `<div class="resource-bars">
+        ${meter('CPU', cpu, cpu == null ? '' : cpu.toFixed(1) + '%')}
+        ${meter('RAM', ram, ram == null ? '' : `${gb(metrics.ram_used)} / ${gb(metrics.ram_total)} GiB`, 'memory')}
+      </div>` : ''}`;
+    const card = root.children[index];
+    if (card.innerHTML !== html) card.innerHTML = html;
+  });
+}
 function renderStatusCards(st) {
   renderNet(st);
+  renderLinuxCards(st);
   // hypervisor: VMs and containers
   const px = hvLive, hvSrc = st.cfg.hypervisor, pc = $('card-pve');
   pc.hidden = !hvSrc;
@@ -2511,7 +2576,9 @@ function ingest(r) {
                 top_blocked: Object.entries(blocked).sort((a, b) => b[1] - a[1]).slice(0, 10),
                 blocked_since: on.map(d => d.blocked_since).filter(Boolean).sort().pop() || null };   // the shortest log window
   }
-  return { ts: r.ts, sources: r.sources, alerts: r.alerts || [],
+  const linuxTraffic = Object.fromEntries(r.sources.filter(s => s.kind === 'linux_traffic' && s.info.node)
+    .map(s => [s.info.node, up('linux_traffic').find(row => row.source === s.id) || {}]));
+  return { ts: r.ts, sources: r.sources, alerts: r.alerts || [], linuxTraffic,
            apps: r.sources.filter(s => s.roles.includes('media_server')),
            streams: (R.media_server || []).flatMap(e => e.streams || []),
            media: r.media && (r.media.recent.length || r.media.upcoming.length) ? r.media : null,
@@ -2839,6 +2906,22 @@ renderer.domElement.addEventListener('pointerdown', e => {
     if (p) { dragging = { id: dragId, off: nodes[dragId].position.clone().sub(p).setY(0), moved: false }; controls.enabled = false; }
   }
 });
+function linuxDetailsHTML(linux) {
+  const frequency = linux.wifi_frequency;
+  const band = frequency >= 5925 && frequency <= 7125 ? '6 GHz' : frequency >= 4900 && frequency < 5925 ? '5 GHz'
+    : frequency >= 2400 && frequency < 2500 ? '2.4 GHz' : '';
+  const details = [
+    ['Traffic', linuxRateText(linux)],
+    ['CPU', linux.cpu_percent != null ? linux.cpu_percent.toFixed(1) + '%' : ''],
+    ['RAM', linux.ram_total ? `${gb(linux.ram_used)} / ${gb(linux.ram_total)} GiB` : ''],
+    ['Wi-Fi signal', linux.wifi_signal != null ? `${linux.wifi_signal} dBm` : ''],
+    ['Wi-Fi band', frequency ? [band, `${frequency} MHz`].filter(Boolean).join(' · ') : ''],
+    ['Wi-Fi link speed', [linux.wifi_rx_mbps != null && `↓${linux.wifi_rx_mbps} Mb/s`,
+      linux.wifi_tx_mbps != null && `↑${linux.wifi_tx_mbps} Mb/s`].filter(Boolean).join(' ')],
+  ];
+  return `<dl class="metric-details">${details.filter(([, value]) => value).map(([key, value]) =>
+      `<dt>${esc(key)}</dt><dd>${esc(value)}</dd>`).join('')}</dl>`;
+}
 function renderPopup() {
   if (openList === '#media') {
     $('popup').hidden = false;
@@ -2856,15 +2939,18 @@ function renderPopup() {
   $('popup-focus').hidden = !n;
   if (!n) { openList = null; return; }
   $('popup-title').textContent = n.name;
+  const linux = lastState?.linuxTraffic[n.id];
   const isGl = n.id === srvId, H = srvLive?.host, G = gwLive, cfg = lastState?.cfg || {};
-  $('popup-sub').textContent = n.id === gwId
+  $('popup-sub').textContent = linux
+    ? ['Network interface', linux.interface, linux.ipv4].filter(Boolean).join(' · ')
+    : n.id === gwId
     ? (G ? `Devices online · ${G.system?.model || cfg.gateway?.title || ''} · firmware ${G.system?.firmware || '?'} · public IP ${G.ipv4 || '?'} · up ${G.system?.uptime || '?'}` : `${cfg.gateway?.title || 'Gateway'} unreachable`)
     : isGl
     ? (H ? `Docker containers · ${H.hostname} · ${H.os} · ${H.cpu_name} · up ${H.uptime}` : `${cfg.server?.title || 'Server'} unreachable`)
     : n.id === trId && !hvNodeLive[n.id] && !allNodes().some(k => k.host === n.id) ? `Torrents & downloads · ${cfg.torrents?.title || ''}`
     : n.id === upsId && !hvNodeLive[n.id] && !allNodes().some(k => k.host === n.id) ? [upsLive?.ups?.[0]?.mfr, upsLive?.ups?.[0]?.model].filter(Boolean).join(' ') || cfg.power?.title || 'UPS'
     : `Containers & VMs${hvNodeLive[n.id] ? ' · node ' + hvNodeLive[n.id].node : ''}`;
-  $('popup-body').innerHTML = popupHTML(n);
+  $('popup-body').innerHTML = (linux ? linuxDetailsHTML(linux) : '') + popupHTML(n);
 }
 function setOpenList(id) {
   const changed = openList !== id;

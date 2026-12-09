@@ -157,3 +157,33 @@ curl -s localhost:9879/api/state | python3 -m json.tool | less
 Open `http://127.0.0.1:9879/viz/`, click **Edit**, select the device your integration belongs to and tick it under
 **Data from**. A setting with a typo, a missing required setting or an unset `${VAR}` is reported in the log and the
 integration is skipped; the others keep running.
+
+
+## Receiving host telemetry
+
+The `linux_traffic` integration accepts samples from a reporting host. Set the source ID used in the
+upload URL and the topology node ID used to display telemetry on that device. The sidebar shows
+live rates and available CPU, RAM, and Wi-Fi metrics. Click the card or device in the map to see
+its details.
+
+```toml
+[[integration]]
+type = "linux_traffic"
+id = "laptop"
+node = "laptop-node"
+token = "${LAPTOP_TRAFFIC_TOKEN}"
+stale_after = 35
+```
+
+Store a separate random token for each reporter in the environment file. For uploads across the network,
+terminate HTTPS at a trusted proxy and forward the `Authorization` header to Homelab Live.
+
+Send JSON to `POST /api/linux-traffic/laptop` with `Authorization: Bearer <token>`. Include `interface`
+and cumulative byte counts `rx_bytes` and `tx_bytes`. Optional fields are `ipv4`, `cpu_percent`,
+`ram_used`, `ram_total`, `wifi_signal` (dBm), `wifi_frequency` (MHz), and `wifi_rx_mbps` and
+`wifi_tx_mbps` (negotiated link rates). Successful uploads return HTTP 204.
+
+Each `linux_traffic` entry in `/api/state` includes the configured node, interface, `received_at` as a
+Unix timestamp, and `rx_bps` and `tx_bps`. Rates need two samples from the same interface. Changing
+interfaces or resetting counters starts a new baseline. Samples expire after `stale_after` seconds
+(default 35). Use a timeout longer than the reporter's sampling interval.

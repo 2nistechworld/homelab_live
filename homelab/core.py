@@ -109,6 +109,7 @@ class Rates:
 ROLES = {
     "gateway":       "internet link: state, rates, line speed, and the box itself (model, firmware, sensors)",
     "lan_devices":   "devices on the network with Wi-Fi band and signal, and per-device rates",
+    "linux_traffic":   "one host reporting network and optional system metrics",
     "switch_ports":  "Ethernet ports: link, speed, rates and the MACs seen on each",
     "vpn":           "VPN servers, allowed users and live connections",
     "hypervisor":    "hypervisor nodes and their VMs / containers",
