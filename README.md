@@ -19,7 +19,7 @@ your own router, NAS or service is one file ([guide](docs/integrations.md)).
 
 ![Animated: traffic particles flowing along the cables between the Internet, Freebox, switch, NAS and Proxmox, and to a tablet playing a Jellyfin stream](docs/network.gif)
 
-![Docker containers of the NAS shown as whales around it, each linked to the NAS by a dashed line, the busiest ones named](docs/screenshot-docker.png)
+![Docker containers of the NAS shown as whales around it: Traefik as a gold hub with a cable to each app it publishes, the apps' private backends as small violet whales behind them, small shared networks as thin coloured cables](docs/screenshot-docker.png)
 
 *Demo data: names, addresses and titles are anonymised. [Full-resolution video](docs/network.mp4).*
 
